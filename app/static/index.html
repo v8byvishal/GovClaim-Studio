@@ -150,8 +150,10 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
             <div class="field"><label>Authorization amount (₹)</label><input id="authorizationAmount" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>Deposit — Cash (₹)</label><input id="depositCash" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>Deposit — NonCash (₹)</label><input id="depositNonCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Deposit — Total (₹)</label><input id="depositTotal" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>To Pay — Cash (₹)</label><input id="toPayCash" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>To Pay — NonCash (₹)</label><input id="toPayNonCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>To Pay — Total (₹)</label><input id="toPayTotal" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>To be refunded (₹)</label><input id="toBeRefunded" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>Net payable (₹)</label><input id="netPayable" inputmode="decimal" placeholder="From bill"></div>
             <div class="field" style="grid-column:span 2"><label>Amount in words</label><input id="amountInWords" placeholder="Amount in words from bill"></div>
@@ -266,8 +268,10 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
             <div class="field"><label>Authorization amount (₹)</label><input id="rwAuthorizationAmount" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>Deposit — Cash (₹)</label><input id="rwDepositCash" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>Deposit — NonCash (₹)</label><input id="rwDepositNonCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Deposit — Total (₹)</label><input id="rwDepositTotal" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>To Pay — Cash (₹)</label><input id="rwToPayCash" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>To Pay — NonCash (₹)</label><input id="rwToPayNonCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>To Pay — Total (₹)</label><input id="rwToPayTotal" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>To be refunded (₹)</label><input id="rwToBeRefunded" inputmode="decimal" placeholder="From bill"></div>
             <div class="field"><label>Net payable (₹)</label><input id="rwNetPayable" inputmode="decimal" placeholder="From bill"></div>
             <div class="field" style="grid-column:span 2"><label>Amount in words</label><input id="rwAmountInWords" placeholder="Amount in words from bill"></div>
@@ -441,8 +445,8 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
       $('previewHeading').textContent=labels[scheme]+' — preview layout';
       $('previewPatient').textContent=`Patient: ${patient}   IP No.: ${ip}   Bill No.: ${bill}`;
       $('previewScheme').textContent=scheme.toUpperCase()+' claim';
-      const footer=['Service Amount','Total Discount','After Discount','Bill of Supply','Tax Invoice','Total Payable','Authorization Amount','Deposit Cash','Deposit NonCash','To Pay Cash','To Pay NonCash','Refund','Net Payable'];
-      const ids=['serviceAmount','totalDiscount','afterDiscount','billOfSupply','taxInvoice','totalPayable','authorizationAmount','depositCash','depositNonCash','toPayCash','toPayNonCash','toBeRefunded','netPayable'];
+      const footer=['Service Amount','Total Discount','After Discount','Bill of Supply','Tax Invoice','Total Payable','Authorization Amount','Deposit Cash','Deposit NonCash','Deposit Total','To Pay Cash','To Pay NonCash','To Pay Total','Refund','Net Payable'];
+      const ids=['serviceAmount','totalDiscount','afterDiscount','billOfSupply','taxInvoice','totalPayable','authorizationAmount','depositCash','depositNonCash','depositTotal','toPayCash','toPayNonCash','toPayTotal','toBeRefunded','netPayable'];
       $('previewFinance').innerHTML=footer.map((label,i)=>`<div style="display:flex;justify-content:space-between;border-bottom:1px solid #eee;padding:4px 0"><span>${label}</span><strong>${escapeHtml(el(scheme,ids[i]).value||'—')}</strong></div>`).join('');
       $('previewModal').classList.add('show');
     });
@@ -506,10 +510,12 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     {id:'taxInvoice',         g:'finance', k:'tax_invoice', out:'tax_invoice'},
     {id:'totalPayable',       g:'finance', k:'total_payable_amount', out:'total_payable'},
     {id:'authorizationAmount',g:'finance', k:'authorization_amount', out:'authorization_amount'},
-    {id:'depositCash',        g:'finance', k:'deposit', out:'deposit_cash'},
+    {id:'depositCash',        g:'finance', k:'deposit_cash', out:'deposit_cash'},
     {id:'depositNonCash',     g:'finance', k:'deposit_non_cash', out:'deposit_non_cash'},
-    {id:'toPayCash',          g:'finance', k:'to_pay', out:'to_pay_cash'},
+    {id:'depositTotal',       g:'finance', k:'deposit', out:'deposit_total'},
+    {id:'toPayCash',          g:'finance', k:'to_pay_cash', out:'to_pay_cash'},
     {id:'toPayNonCash',       g:'finance', k:'to_pay_non_cash', out:'to_pay_non_cash'},
+    {id:'toPayTotal',         g:'finance', k:'to_pay', out:'to_pay_total'},
     {id:'toBeRefunded',       g:'finance', k:'refund', out:'refunded'},
     {id:'netPayable',         g:'finance', k:'net_payable', out:'net_payable'},
     {id:'amountInWords',      g:'finance', k:'amount_in_words', out:'amount_in_words'}

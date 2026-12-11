@@ -8,9 +8,10 @@ become warnings and source amounts are never modified.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, Union
 
 import pdfplumber
 
@@ -115,36 +116,66 @@ def format_page1(paise: int) -> str:
     return money_str(from_paise(paise))
 
 
-def extract_bill(path: str, scheme: str = "cghs") -> ExtractionResult:
-    """Extract one hospital bill PDF into a fully evidenced result."""
-    filename = os.path.basename(path)
-    digest = _sha256(path)
+def extract_bill(source: Union[str, os.PathLike, bytes, bytearray, io.IOBase],
+                 scheme: str = "cghs",
+                 filename: Optional[str] = None) -> ExtractionResult:
+    """Extract one hospital bill PDF into a fully evidenced result.
+
+    `source` may be a filesystem path, raw PDF bytes, or an open binary
+    stream (e.g. ``io.BytesIO``). Bytes and internal streams are never
+    written to disk — uploaded patient PDFs stay in memory. SHA-256 is
+    always computed over the exact PDF bytes; `filename` (when given)
+    overrides the recorded source name, e.g. the client's upload name.
+    """
     warnings: list = []
+    owned_stream = None
 
-    with pdfplumber.open(path) as pdf:
-        pages = pdf.pages
-        page_count = len(pages)
+    if isinstance(source, (str, os.PathLike)):
+        path = os.fspath(source)
+        name = filename or os.path.basename(path)
+        digest = _sha256(path)
+        target = path                      # pdfplumber opens (and closes) paths
+    else:
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            data = bytes(source)
+        else:                              # caller-provided file-like object
+            pos = source.tell()
+            data = source.read()
+            source.seek(pos)
+        digest = hashlib.sha256(data).hexdigest()
+        owned_stream = io.BytesIO(data)    # we own this handle and close it
+        name = filename or "upload.pdf"
+        target = owned_stream
 
-        patient, bill, header_warnings = extract_header(pages[0])
-        warnings.extend(header_warnings)
+    try:
+        with pdfplumber.open(target) as pdf:
+            pages = pdf.pages
+            page_count = len(pages)
 
-        page1_summary = extract_page1_summary(pages[0])
+            patient, bill, header_warnings = extract_header(pages[0])
+            warnings.extend(header_warnings)
 
-        # page 2 financial summary (plain text layer is clean there)
-        finance_fields: dict = {}
-        if page_count >= 2:
-            finance_fields = parse_money_line(pages[1].extract_text() or "", page=2)
-        else:
-            warnings.append(ExtractedWarning(
-                code="missing_finance_page",
-                message="Document has no page 2 — financial summary not found.",
-                page=1, severity="error"))
+            page1_summary = extract_page1_summary(pages[0])
 
-        section_totals, total_warnings = find_section_totals(pages)
-        warnings.extend(total_warnings)
+            # page 2 financial summary (plain text layer is clean there)
+            finance_fields: dict = {}
+            if page_count >= 2:
+                finance_fields = parse_money_line(pages[1].extract_text() or "",
+                                                  page=2)
+            else:
+                warnings.append(ExtractedWarning(
+                    code="missing_finance_page",
+                    message="Document has no page 2 — financial summary not found.",
+                    page=1, severity="error"))
 
-        departments, dept_warnings, _ = extract_departments(pages)
-        warnings.extend(dept_warnings)
+            section_totals, total_warnings = find_section_totals(pages)
+            warnings.extend(total_warnings)
+
+            departments, dept_warnings, _ = extract_departments(pages)
+            warnings.extend(dept_warnings)
+    finally:
+        if owned_stream is not None:
+            owned_stream.close()
 
     page1_sum = sum(
         int(Decimal(r["amount_raw"].replace(",", "")) * 100)
@@ -176,7 +207,7 @@ def extract_bill(path: str, scheme: str = "cghs") -> ExtractionResult:
     }
 
     return ExtractionResult(
-        source_file=filename,
+        source_file=name,
         sha256=digest,
         page_count=page_count,
         scheme=scheme,

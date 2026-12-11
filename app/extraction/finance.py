@@ -21,8 +21,8 @@ FINANCE_PATTERNS = [
     (rf"^Tax Invoice\s*:\s*{_MONEY}$", "tax_invoice"),
     (rf"^Total Payable Amount\s+{_MONEY}$", "total_payable_amount"),
     (rf"^Authorization Amount\(1\)\s+(.+?)\s+{_MONEY}$", "authorization_amount"),
-    (rf"^Deposit \(Cash:([\d,\.]+), NonCash:([\d,\.]+)\)\s+([\d,\.]+)$", "deposit"),
-    (rf"^To Pay \(Cash:([\d,\.]+), NonCash:([\d,\.]+)\)\s+([\d,\.]+)$", "to_pay"),
+    (rf"^Deposit \(Cash:([\d,\.]+),\s*NonCash:([\d,\.]+)\)\s+([\d,\.]+)$", "deposit"),
+    (rf"^To Pay \(Cash:([\d,\.]+),\s*NonCash:([\d,\.]+)\)\s+([\d,\.]+)$", "to_pay"),
     (rf"^Refunded \(\)\s+{_MONEY}$", "refund"),
     (rf"^To be Refunded\s+{_MONEY}$", "refund"),
     (rf"^Net Payable\s+{_MONEY}$", "net_payable"),
@@ -31,8 +31,8 @@ FINANCE_PATTERNS = [
 ]
 
 _SPLIT_PATTERNS = [
-    (re.compile(rf"^Deposit \(Cash:([\d,\.]+), NonCash:([\d,\.]+)\)\s+([\d,\.]+)$"), "deposit"),
-    (re.compile(rf"^To Pay \(Cash:([\d,\.]+), NonCash:([\d,\.]+)\)\s+([\d,\.]+)$"), "to_pay"),
+    (re.compile(rf"^Deposit \(Cash:([\d,\.]+),\s*NonCash:([\d,\.]+)\)\s+([\d,\.]+)$"), "deposit"),
+    (re.compile(rf"^To Pay \(Cash:([\d,\.]+),\s*NonCash:([\d,\.]+)\)\s+([\d,\.]+)$"), "to_pay"),
 ]
 _COMPILED = [(re.compile(p), f) for p, f in FINANCE_PATTERNS]
 

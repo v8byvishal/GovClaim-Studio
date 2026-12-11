@@ -1,4 +1,9 @@
-"""Local HTTP server for GovClaim Studio (stdlib only).
+"""Local HTTP server for GovClaim Studio (localhost only).
+
+Binds 127.0.0.1 by default — a single-computer application that must not
+be exposed on the hospital network. Saved claims are encrypted at rest
+(AES-256-GCM, see app.crypto); uploaded PDFs are extracted in memory and
+never written to disk.
 
 Serves the Phase 1 UI (a working copy of the audited starter) and a small
 JSON API used by the interface:
@@ -32,10 +37,13 @@ from .models import (
     new_claim,
 )
 from .money import parse_money
-from .storage import ClaimStore
+from .storage import ClaimCipherError, ClaimStore
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-DEFAULT_HOST = os.environ.get("GOVCLAIM_HOST", "0.0.0.0")
+# Local-only binding by design: this is a single-computer application and must
+# never be exposed on the hospital network. No environment variable can widen
+# the bind address (the port stays configurable for lab use).
+DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = int(os.environ.get("GOVCLAIM_PORT", "8765"))
 
 _FINANCE_KEYS = (
@@ -221,6 +229,8 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     claim = self.ctx.store.load(parts[3], parts[4])
                     self._send_json(claim.to_dict())
+                except ClaimCipherError as exc:
+                    self._send_json({"error": str(exc)}, 500)
                 except (ValueError, FileNotFoundError) as exc:
                     self._send_json({"error": str(exc)}, 404)
                 return
@@ -261,11 +271,12 @@ class Handler(BaseHTTPRequestHandler):
         """POST /api/extract — run Phase 2 extraction on an uploaded PDF.
 
         Body: {"filename": str, "data": base64 str, "scheme": "cghs"|"railway"}.
-        The PDF is written to a temp file, extracted, and deleted; the
-        response is the full evidenced ExtractionResult.
+        The PDF bytes stay in memory (io.BytesIO) — uploaded patient PDFs are
+        never written to disk; the response is the full evidenced
+        ExtractionResult.
         """
         import base64
-        import tempfile
+        import io
 
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -294,19 +305,12 @@ class Handler(BaseHTTPRequestHandler):
 
             from .extraction import extract_bill
 
-            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-                tmp.write(raw)
-                tmp_path = tmp.name
-            try:
-                result = extract_bill(tmp_path, scheme=scheme)
-                out = result.to_dict()
-                out["source"]["filename"] = filename  # keep the client's name
-                self._send_json(out, 200)
-            finally:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+            # In-memory extraction: no temporary file, nothing persisted.
+            result = extract_bill(io.BytesIO(raw), scheme=scheme,
+                                  filename=filename)
+            out = result.to_dict()
+            out["source"]["filename"] = filename  # keep the client's name
+            self._send_json(out, 200)
         except (ValueError, json.JSONDecodeError) as exc:
             self._send_json({"error": str(exc)}, 400)
         except Exception as exc:  # honest failure, never a fake success
@@ -326,10 +330,15 @@ def create_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
     return server
 
 
+def _startup_message(server) -> str:
+    """One-line banner showing the local URL the server actually bound."""
+    host, port = server.server_address[:2]
+    return f"GovClaim Studio — http://{host}:{port}/ (local only)"
+
+
 def main() -> None:
     server = create_server()
-    host, port = server.server_address[:2]
-    print(f"GovClaim Studio (Phase 1) — http://{host}:{port}/")
+    print(_startup_message(server))
     print(f"  CGHS catalogue : {server.ctx.cghs_catalogue.status['count']} records "
           f"(base column pending confirmation)")
     print(f"  Railway rates  : {server.ctx.railway_catalogue.status['status']}")

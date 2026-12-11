@@ -65,13 +65,15 @@ def test_catalogue_endpoints(server):
 def test_save_and_list_claim_roundtrip(server):
     """POST a draft, list it, then clean up — proves real saving (no fake toasts)."""
     base = f"http://127.0.0.1:{server.server_address[1]}"
+    # Synthetic fixture only — no real patient data in distributable tests.
     payload = {
         "scheme": "cghs",
-        "title": "TEST · BPL-ICR-25689",
+        "title": "TEST · TEST-BILL-0001",
         "ward_category": "semi",
-        "patient": {"patient_name": "Mr. H K TORIYA", "ip_number": "BPLIP35394"},
-        "bill": {"bill_number": "BPL-ICR-25689", "bill_date_raw": "26-Jun-2026"},
-        "finance": {"service_amount": "1,551,853.00", "net_payable": "1,528,023.00"},
+        "patient": {"patient_name": "SYNTHETIC TEST PATIENT",
+                    "ip_number": "TESTIP000001"},
+        "bill": {"bill_number": "TEST-BILL-0001", "bill_date_raw": "01-Jan-2000"},
+        "finance": {"service_amount": "1,000.00", "net_payable": "950.00"},
         "portal_raw": "RAW PORTAL TEXT — preserved verbatim",
     }
     req = urllib.request.Request(

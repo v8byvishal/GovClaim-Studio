@@ -1,6 +1,8 @@
-"""Phase 2 tests: extraction API endpoint, claim save with extraction and
-corrections, and UI wiring markers. Focused HTTP checks only — no browser
-automation."""
+"""Phase 2 tests: extraction endpoint validation, claim save with extraction
+and corrections, and UI wiring markers.
+
+Distributable — uses synthetic payloads only (no patient source PDFs).
+"""
 from __future__ import annotations
 
 import base64
@@ -19,7 +21,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 @pytest.fixture(scope="module")
 def server():
-    srv = create_server(host="127.0.0.1", port=0)
+    srv = create_server(port=0)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     yield srv
@@ -28,7 +30,7 @@ def server():
     thread.join(timeout=5)
 
 
-def _post(url, payload, timeout=120):
+def _post(url, payload, timeout=30):
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -39,28 +41,6 @@ def _post(url, payload, timeout=120):
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read().decode("utf-8"))
-
-
-def test_extract_endpoint_returns_full_result(server):
-    base = f"http://127.0.0.1:{server.server_address[1]}"
-    raw = (ROOT / "43252.pdf").read_bytes()
-    status, data = _post(base + "/api/extract", {
-        "filename": "43252.pdf", "scheme": "cghs",
-        "data": base64.b64encode(raw).decode("ascii"),
-    })
-    assert status == 200, data
-    assert data["source"]["filename"] == "43252.pdf"
-    assert data["source"]["pages"] == 68
-    assert len(data["source"]["sha256"]) == 64
-    assert data["patient"]["patient_name"]["value"] == "Mr. MICHEAL TOPPO"
-    assert data["patient"]["uhid"]["page"] == 1
-    assert len(data["departments"]) == 15
-    assert data["stats"]["item_count"] == 984
-    assert data["totals"]["printed_service_amount"] == "1,488,205.00"
-    assert "service_amount_rounding" in data["stats"]["warning_codes"]
-    # response must be JSON-serializable evidence, not a summary stub
-    item = data["departments"][0]["items"][0]
-    assert item["raw_text"] and item["source_page"] >= 1
 
 
 def test_extract_endpoint_rejects_bad_payloads(server):
@@ -83,22 +63,24 @@ def test_extract_endpoint_rejects_bad_payloads(server):
 
 def test_claim_save_stores_extraction_and_corrections_separately(server):
     base = f"http://127.0.0.1:{server.server_address[1]}"
+    # synthetic values only — no real patient data in distributable tests
     payload = {
         "scheme": "cghs",
         "title": "phase2 roundtrip",
-        "patient": {"patient_name": "Mr. MICHEAL TOPPO", "uhid": "ASHB.0000119023"},
-        "bill": {"bill_number": "BPL-ICR-31830"},
-        "finance": {"service_amount": "1,488,205.00"},
-        "extraction": {"source": {"filename": "43252.pdf", "pages": 68},
-                       "patient": {"patient_name": {"value": "Mr. MICHEAL TOPPO",
-                                                    "raw": "Mr. MICHEAL TOPPO",
+        "patient": {"patient_name": "SYNTHETIC TEST PATIENT",
+                    "uhid": "TEST.UHID.0001"},
+        "bill": {"bill_number": "TEST-BILL-0001"},
+        "finance": {"service_amount": "1,000.00"},
+        "extraction": {"source": {"filename": "synthetic.pdf", "pages": 3},
+                       "patient": {"patient_name": {"value": "SYNTHETIC TEST PATIENT",
+                                                    "raw": "SYNTHETIC TEST PATIENT",
                                                     "page": 1}}},
         "corrections": [{"field": "patientName",
-                         "original": "Mr. MICHEAL TOPPO",
-                         "value": "Mr. MICHAEL TOPPO",
+                         "original": "SYNTHETIC TEST PATIENT",
+                         "value": "SYNTHETIC TEST PATIENT EDITED",
                          "at": "2026-12-11T00:00:00Z"}],
     }
-    status, data = _post(base + "/api/claims", payload, timeout=30)
+    status, data = _post(base + "/api/claims", payload)
     assert status == 201 and data["saved"], data
     claim_id = data["claim_id"]
     try:
@@ -107,11 +89,15 @@ def test_claim_save_stores_extraction_and_corrections_separately(server):
             stored = json.loads(resp.read().decode("utf-8"))
         # originals preserved in the extraction snapshot
         assert stored["extraction"]["patient"]["patient_name"]["value"] == \
-            "Mr. MICHEAL TOPPO"
+            "SYNTHETIC TEST PATIENT"
         # corrections recorded separately — source value untouched
-        assert stored["corrections"][0]["original"] == "Mr. MICHEAL TOPPO"
-        assert stored["corrections"][0]["value"] == "Mr. MICHAEL TOPPO"
-        assert stored["patient"]["patient_name"] == "Mr. MICHEAL TOPPO"
+        assert stored["corrections"][0]["original"] == "SYNTHETIC TEST PATIENT"
+        assert stored["corrections"][0]["value"] == "SYNTHETIC TEST PATIENT EDITED"
+        assert stored["patient"]["patient_name"] == "SYNTHETIC TEST PATIENT"
+        # stored record is encrypted at rest (Phase 2.1)
+        claim_file = ROOT / "data" / "claims" / "cghs" / f"{claim_id}.json"
+        raw = claim_file.read_text(encoding="utf-8")
+        assert "__gcs_enc" in raw and "SYNTHETIC" not in raw
     finally:
         (ROOT / "data" / "claims" / "cghs" / f"{claim_id}.json").unlink(
             missing_ok=True)

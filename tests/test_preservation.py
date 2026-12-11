@@ -1,4 +1,9 @@
-"""Phase 1 test: preservation of the audited source inputs and raw values."""
+"""Phase 1 test: preservation of the distributable source inputs.
+
+The distributable manifest intentionally contains NO patient bill PDFs and
+no patient-specific report (see PHASE_2_1_CORRECTION_REPORT.md); the full
+manifest covering the private sources lives in tests/private/.
+"""
 import hashlib
 import json
 from pathlib import Path
@@ -8,6 +13,12 @@ from app.catalogue import CGHS_CATALOGUE_JSON
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "tests" / "input_manifest.sha256"
+
+SAFE_ENTRIES = {
+    "GovClaim_Studio_Dual_Scheme_UI_Starter.html",
+    "New CGHS rates applicable to empanelled.pdf",
+    "README.md",
+}
 
 
 def _manifest_entries() -> dict:
@@ -20,16 +31,13 @@ def _manifest_entries() -> dict:
     return entries
 
 
-def test_manifest_covers_all_audited_inputs():
+def test_distributable_manifest_has_no_patient_pdfs():
+    """Regression: the shipped manifest must not reference patient bills."""
     entries = _manifest_entries()
-    expected = {
-        "GovClaim_Studio_Dual_Scheme_UI_Starter.html",
-        "PROJECT_INPUT_AUDIT.md",
-        "35394.pdf", "39538(1).pdf", "43252.pdf", "43514.pdf", "44061.pdf",
-        "New CGHS rates applicable to empanelled.pdf",
-        "README.md",
-    }
-    assert expected <= set(entries)
+    assert set(entries) == SAFE_ENTRIES
+    for name in entries:
+        assert not name[0].isdigit(), f"patient bill entry in manifest: {name}"
+        assert "AUDIT" not in name.upper(), f"patient report in manifest: {name}"
 
 
 def test_original_uploaded_files_unmodified():
@@ -46,18 +54,8 @@ def test_ui_working_copy_is_separate_from_original():
     original = (ROOT / "GovClaim_Studio_Dual_Scheme_UI_Starter.html").read_bytes()
     working = (ROOT / "app" / "static" / "index.html").read_bytes()
     assert hashlib.sha256(original).hexdigest() == entries[
-        "GovClaim_Studio_Dual_Scheme_UI_Starter.html"
-    ]
+        "GovClaim_Studio_Dual_Scheme_UI_Starter.html"]
     assert original != working  # Phase 1 fixes applied only to the copy
-
-
-def test_audit_document_kept():
-    entries = _manifest_entries()
-    audit = ROOT / "PROJECT_INPUT_AUDIT.md"
-    assert audit.exists()
-    assert hashlib.sha256(audit.read_bytes()).hexdigest() == entries["PROJECT_INPUT_AUDIT.md"]
-    text = audit.read_text(encoding="utf-8")
-    assert "Phase 0 complete" in text
 
 
 def test_catalogue_json_keeps_raw_source_values():
@@ -85,11 +83,11 @@ def test_portal_raw_text_preserved_verbatim():
 
 def test_line_item_keeps_raw_and_parsed_values():
     item = DepartmentLineItem(
-        scheme="cghs", department="IP Pharmacy", section="payer",
+        scheme="cghs", department="Cathlab Consumables", section="payer",
         qty_raw="0.25", qty=None,
         unit_rate_raw="2,437.50", unit_rate=None,
         amount_raw="609.38", amount=None,
-        description_raw="BRITE TIP LONG SHEATH 6FR 45CM REF-FG40165M (CORDIS)",
+        description_raw="TEST CATHETER LONG SHEATH 6FR 45CM REF-TEST (SYNTHETIC)",
         alias_code_raw="CGHS-C\nN002-20\n25",
         source_page=4,
     )

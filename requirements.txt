@@ -1,4 +1,7 @@
-# GovClaim Studio — runtime dependencies (Phase 1)
-# The server, data models and storage use the Python standard library only.
-# pdfplumber is needed for catalogue import and later PDF extraction phases.
+# GovClaim Studio — runtime dependencies
+# pdfplumber: PDF text extraction (catalogue import + bill extraction).
+# cryptography: AES-256-GCM encryption of saved claim records at rest
+#   (Phase 2.1). Key protection on Windows uses OS DPAPI via the standard
+#   library ctypes — no extra dependency, no admin rights.
 pdfplumber>=0.11
+cryptography>=42

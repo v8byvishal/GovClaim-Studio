@@ -4,3 +4,13 @@ __pycache__/
 data/claims/*
 !data/claims/.gitkeep
 *.zip
+
+# Patient bill PDFs — private source records, never distributed (Phase 2.1)
+35394.pdf
+39538(1).pdf
+43252.pdf
+43514.pdf
+44061.pdf
+
+# Patient-specific audit report — private workspace only, never distributed
+PROJECT_INPUT_AUDIT.md
