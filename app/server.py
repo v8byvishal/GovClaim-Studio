@@ -1,0 +1,273 @@
+"""Local HTTP server for GovClaim Studio (stdlib only).
+
+Serves the Phase 1 UI (a working copy of the audited starter) and a small
+JSON API used by the interface:
+
+    GET  /api/health                service status
+    GET  /api/catalogue/cghs        CGHS catalogue metadata (1998 records)
+    GET  /api/catalogue/railway     Railway catalogue status (pending)
+    GET  /api/claims?scheme=X       list saved claims for a scheme
+    POST /api/claims                save a claim draft (scheme-separated)
+
+No authentication, no cloud, no external services — a local desktop
+workflow. Run:  python -m app.server
+"""
+from __future__ import annotations
+
+import json
+import os
+from decimal import Decimal, InvalidOperation
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from .catalogue import CGHSRateCatalogue, RailwayRateCatalogue, RateCatalogueError
+from .models import (
+    ClaimDocument,
+    FinancialSummary,
+    HospitalBillInfo,
+    PatientAdmissionDetails,
+    PortalClaimPaste,
+    new_claim,
+)
+from .money import parse_money
+from .storage import ClaimStore
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+DEFAULT_HOST = os.environ.get("GOVCLAIM_HOST", "0.0.0.0")
+DEFAULT_PORT = int(os.environ.get("GOVCLAIM_PORT", "8765"))
+
+_FINANCE_KEYS = (
+    "service_amount", "total_discount", "amount_after_discount", "bill_of_supply",
+    "tax_invoice", "total_payable", "authorization_amount", "deposit_cash",
+    "deposit_non_cash", "deposit_total", "to_pay_cash", "to_pay_non_cash",
+    "to_pay_total", "refunded", "net_payable",
+)
+
+_CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+}
+
+
+class AppContext:
+    """Shared state for the server process."""
+
+    def __init__(self):
+        self.store = ClaimStore()
+        self.cghs_catalogue = CGHSRateCatalogue.load()
+        self.railway_catalogue = RailwayRateCatalogue()  # pending — no import
+
+
+def _money_or_none(value):
+    if value is None or value == "" or value == "—":
+        return None
+    if isinstance(value, (int, float)):
+        raise InvalidOperation(f"money must be a printed string, got {value!r}")
+    return parse_money(str(value))
+
+
+def build_claim(payload: dict) -> ClaimDocument:
+    """Build a scheme-correct claim document from a UI payload.
+
+    Raises ValueError on unknown scheme, bad money, or a scheme/class
+    mismatch. Money strings are parsed strictly — malformed values are
+    rejected, never guessed.
+    """
+    scheme = payload.get("scheme")
+    if scheme not in ("cghs", "railway"):
+        raise ValueError(f"unknown scheme: {scheme!r}")
+    claim = new_claim(scheme)
+
+    title = payload.get("title") or ""
+    ward = payload.get("ward_category") or "semi"
+    if ward not in ("general", "semi", "private"):
+        raise ValueError(f"unknown ward category: {ward!r}")
+    claim.title = str(title)
+    claim.ward_category = ward
+
+    patient = payload.get("patient") or {}
+    if not isinstance(patient, dict):
+        raise ValueError("patient must be an object")
+    allowed_patient = set(PatientAdmissionDetails.__dataclass_fields__)
+    claim.patient = PatientAdmissionDetails(
+        **{k: str(v) for k, v in patient.items() if k in allowed_patient}
+    )
+
+    bill = payload.get("bill") or {}
+    if not isinstance(bill, dict):
+        raise ValueError("bill must be an object")
+    allowed_bill = set(HospitalBillInfo.__dataclass_fields__)
+    claim.bill = HospitalBillInfo(
+        **{k: (int(v) if k == "page_count" and v else v)
+           for k, v in bill.items() if k in allowed_bill}
+    )
+
+    finance = payload.get("finance") or {}
+    if not isinstance(finance, dict):
+        raise ValueError("finance must be an object")
+    fin_kwargs = {}
+    for key in _FINANCE_KEYS:
+        if key in finance:
+            fin_kwargs[key] = _money_or_none(finance[key])
+    for key in ("authorization_payer_name", "amount_in_words", "refunded_label"):
+        if key in finance and finance[key] is not None:
+            fin_kwargs[key] = str(finance[key])
+    claim.finance = FinancialSummary(**fin_kwargs)
+
+    raw_portal = payload.get("portal_raw")
+    if raw_portal:
+        claim.portal_paste = PortalClaimPaste(
+            scheme=scheme, raw_text=str(raw_portal), parse_status="not_parsed"
+        )
+
+    claim.rate_catalogue_status = (
+        "imported_base_column_pending" if scheme == "cghs" else "pending_catalogue"
+    )
+    return claim
+
+
+class Handler(BaseHTTPRequestHandler):
+    ctx: AppContext = None  # set by make_handler
+    server_version = "GovClaimStudio/0.1-phase1"
+
+    # -- helpers ----------------------------------------------------------
+    def _send_json(self, obj, status: int = 200) -> None:
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_file(self, path: Path) -> None:
+        if not path.is_file():
+            self._send_json({"error": "not found"}, 404)
+            return
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header(
+            "Content-Type",
+            _CONTENT_TYPES.get(path.suffix.lower(), "application/octet-stream"),
+        )
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt, *args):  # quiet by default
+        if os.environ.get("GOVCLAIM_ACCESS_LOG"):
+            super().log_message(fmt, *args)
+
+    # -- routes -----------------------------------------------------------
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        route = parsed.path.rstrip("/") or "/"
+
+        if route in ("/", "/index.html"):
+            self._send_file(STATIC_DIR / "index.html")
+            return
+        if route.startswith("/static/"):
+            rel = route[len("/static/"):]
+            target = (STATIC_DIR / rel).resolve()
+            if str(target).startswith(str(STATIC_DIR.resolve())) and target.is_file():
+                self._send_file(target)
+            else:
+                self._send_json({"error": "not found"}, 404)
+            return
+        if route == "/api/health":
+            self._send_json({
+                "status": "ok",
+                "phase": 1,
+                "app": "GovClaim Studio",
+                "cghs_catalogue": self.ctx.cghs_catalogue.status,
+                "railway_catalogue": self.ctx.railway_catalogue.status,
+            })
+            return
+        if route == "/api/catalogue/cghs":
+            self._send_json(self.ctx.cghs_catalogue.status)
+            return
+        if route == "/api/catalogue/railway":
+            self._send_json(self.ctx.railway_catalogue.status)
+            return
+        if route == "/api/claims":
+            query = parse_qs(parsed.query)
+            scheme = (query.get("scheme") or ["cghs"])[0]
+            try:
+                self._send_json({"claims": self.ctx.store.list(scheme)})
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, 400)
+            return
+        if route.startswith("/api/claims/"):
+            parts = route.split("/")  # ['', 'api', 'claims', scheme, id]
+            if len(parts) == 5:
+                try:
+                    claim = self.ctx.store.load(parts[3], parts[4])
+                    self._send_json(claim.to_dict())
+                except (ValueError, FileNotFoundError) as exc:
+                    self._send_json({"error": str(exc)}, 404)
+                return
+        self._send_json({"error": "not found"}, 404)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        route = parsed.path.rstrip("/")
+        if route != "/api/claims":
+            self._send_json({"error": "not found"}, 404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 5_000_000:
+                raise ValueError("missing or oversized body")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("body must be a JSON object")
+            claim = build_claim(payload)
+            path = self.ctx.store.save(claim)
+            self._send_json({
+                "saved": True,
+                "claim_id": claim.claim_id,
+                "scheme": claim.scheme,
+                "status": claim.status,
+                "file": str(path.name),
+            }, 201)
+        except (ValueError, InvalidOperation, RateCatalogueError, json.JSONDecodeError) as exc:
+            self._send_json({"saved": False, "error": str(exc)}, 400)
+        except Exception as exc:  # honest failure, never a fake success
+            self._send_json({"saved": False, "error": f"save failed: {exc}"}, 500)
+
+
+def make_handler(ctx: AppContext):
+    return type("BoundHandler", (Handler,), {"ctx": ctx})
+
+
+def create_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
+                  ctx: AppContext | None = None) -> ThreadingHTTPServer:
+    """Create (but do not start) the server — used by tests and __main__."""
+    ctx = ctx or AppContext()
+    server = ThreadingHTTPServer((host, port), make_handler(ctx))
+    server.ctx = ctx  # expose shared state (used by main() and diagnostics)
+    return server
+
+
+def main() -> None:
+    server = create_server()
+    host, port = server.server_address[:2]
+    print(f"GovClaim Studio (Phase 1) — http://{host}:{port}/")
+    print(f"  CGHS catalogue : {server.ctx.cghs_catalogue.status['count']} records "
+          f"(base column pending confirmation)")
+    print(f"  Railway rates  : {server.ctx.railway_catalogue.status['status']}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nstopping")
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

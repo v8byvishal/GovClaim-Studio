@@ -1,0 +1,101 @@
+"""Phase 1 test: preservation of the audited source inputs and raw values."""
+import hashlib
+import json
+from pathlib import Path
+
+from app.models import DepartmentLineItem, PortalClaimPaste
+from app.catalogue import CGHS_CATALOGUE_JSON
+
+ROOT = Path(__file__).resolve().parent.parent
+MANIFEST = ROOT / "tests" / "input_manifest.sha256"
+
+
+def _manifest_entries() -> dict:
+    entries = {}
+    for line in MANIFEST.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, name = line.split("  ", 1)
+        entries[name.strip()] = digest
+    return entries
+
+
+def test_manifest_covers_all_audited_inputs():
+    entries = _manifest_entries()
+    expected = {
+        "GovClaim_Studio_Dual_Scheme_UI_Starter.html",
+        "PROJECT_INPUT_AUDIT.md",
+        "35394.pdf", "39538(1).pdf", "43252.pdf", "43514.pdf", "44061.pdf",
+        "New CGHS rates applicable to empanelled.pdf",
+        "README.md",
+    }
+    assert expected <= set(entries)
+
+
+def test_original_uploaded_files_unmodified():
+    for name, digest in _manifest_entries().items():
+        path = ROOT / name
+        assert path.exists(), f"missing original input: {name}"
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert actual == digest, f"original input was modified: {name}"
+
+
+def test_ui_working_copy_is_separate_from_original():
+    """The starter stays untouched; fixes live only in app/static/index.html."""
+    entries = _manifest_entries()
+    original = (ROOT / "GovClaim_Studio_Dual_Scheme_UI_Starter.html").read_bytes()
+    working = (ROOT / "app" / "static" / "index.html").read_bytes()
+    assert hashlib.sha256(original).hexdigest() == entries[
+        "GovClaim_Studio_Dual_Scheme_UI_Starter.html"
+    ]
+    assert original != working  # Phase 1 fixes applied only to the copy
+
+
+def test_audit_document_kept():
+    entries = _manifest_entries()
+    audit = ROOT / "PROJECT_INPUT_AUDIT.md"
+    assert audit.exists()
+    assert hashlib.sha256(audit.read_bytes()).hexdigest() == entries["PROJECT_INPUT_AUDIT.md"]
+    text = audit.read_text(encoding="utf-8")
+    assert "Phase 0 complete" in text
+
+
+def test_catalogue_json_keeps_raw_source_values():
+    payload = json.loads(CGHS_CATALOGUE_JSON.read_text(encoding="utf-8"))
+    assert payload["base_rate_column"] is None
+    by_code = {r["code"]: r for r in payload["records"]}
+    cn001 = by_code["CN001"]
+    # raw printed rate strings preserved verbatim, no computed/base fields
+    assert cn001["rate_non_nabh_raw"] == "350"
+    assert cn001["rate_nabh_raw"] == "350"
+    assert cn001["rate_super_speciality_raw"] == "350"
+    assert cn001["description"] == "Consultation OPD"
+    assert cn001["source_file"] == "New CGHS rates applicable to empanelled.pdf"
+    for key in ("base_rate", "rate_base", "ward_adjusted", "multiplier"):
+        assert key not in cn001
+
+
+def test_portal_raw_text_preserved_verbatim():
+    raw = "SL Code Description Qty Rate Amount\r\n1 CN001 Consultation OPD 1 350 350\n\tweird   spacing"
+    paste = PortalClaimPaste(scheme="cghs", raw_text=raw)
+    data = paste.to_dict()
+    assert data["raw_text"] == raw          # byte-for-byte, never rewritten
+    assert data["parse_status"] == "not_parsed"
+
+
+def test_line_item_keeps_raw_and_parsed_values():
+    item = DepartmentLineItem(
+        scheme="cghs", department="IP Pharmacy", section="payer",
+        qty_raw="0.25", qty=None,
+        unit_rate_raw="2,437.50", unit_rate=None,
+        amount_raw="609.38", amount=None,
+        description_raw="BRITE TIP LONG SHEATH 6FR 45CM REF-FG40165M (CORDIS)",
+        alias_code_raw="CGHS-C\nN002-20\n25",
+        source_page=4,
+    )
+    data = item.to_dict()
+    assert data["qty_raw"] == "0.25"
+    assert data["unit_rate_raw"] == "2,437.50"
+    assert data["amount_raw"] == "609.38"
+    assert data["alias_code_raw"] == "CGHS-C\nN002-20\n25"
+    assert data["source_page"] == 4
