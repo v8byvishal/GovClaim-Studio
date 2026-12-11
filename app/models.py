@@ -345,6 +345,10 @@ class ClaimDocument:
     duplicate_decisions: list = field(default_factory=list) # list[DuplicateReviewDecision]
     reconciliation: Optional[ReconciliationResult] = None
     rate_catalogue_status: str = ""  # informational; set by scheme store
+    # Phase 2: hospital-PDF extraction snapshot (originals) + user corrections
+    # recorded separately — source values are never overwritten in place.
+    extraction: Optional[dict] = None
+    corrections: list = field(default_factory=list)         # list[dict]
 
     def touch(self) -> None:
         self.updated_at = _now_iso()

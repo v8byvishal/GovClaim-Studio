@@ -8,6 +8,7 @@ JSON API used by the interface:
     GET  /api/catalogue/railway     Railway catalogue status (pending)
     GET  /api/claims?scheme=X       list saved claims for a scheme
     POST /api/claims                save a claim draft (scheme-separated)
+    POST /api/extract               Phase 2: extract an uploaded hospital PDF
 
 No authentication, no cloud, no external services — a local desktop
 workflow. Run:  python -m app.server
@@ -126,6 +127,17 @@ def build_claim(payload: dict) -> ClaimDocument:
             scheme=scheme, raw_text=str(raw_portal), parse_status="not_parsed"
         )
 
+    extraction = payload.get("extraction")
+    if extraction is not None:
+        if not isinstance(extraction, dict):
+            raise ValueError("extraction must be an object")
+        claim.extraction = extraction
+    corrections = payload.get("corrections")
+    if corrections is not None:
+        if not isinstance(corrections, list):
+            raise ValueError("corrections must be a list")
+        claim.corrections = [c for c in corrections if isinstance(c, dict)]
+
     claim.rate_catalogue_status = (
         "imported_base_column_pending" if scheme == "cghs" else "pending_catalogue"
     )
@@ -217,6 +229,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/")
+        if route == "/api/extract":
+            self._handle_extract()
+            return
         if route != "/api/claims":
             self._send_json({"error": "not found"}, 404)
             return
@@ -240,6 +255,62 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"saved": False, "error": str(exc)}, 400)
         except Exception as exc:  # honest failure, never a fake success
             self._send_json({"saved": False, "error": f"save failed: {exc}"}, 500)
+
+
+    def _handle_extract(self) -> None:
+        """POST /api/extract — run Phase 2 extraction on an uploaded PDF.
+
+        Body: {"filename": str, "data": base64 str, "scheme": "cghs"|"railway"}.
+        The PDF is written to a temp file, extracted, and deleted; the
+        response is the full evidenced ExtractionResult.
+        """
+        import base64
+        import tempfile
+
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 7_000_000:
+                raise ValueError("missing or oversized body (base64 PDF must be under 5 MB)")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("body must be a JSON object")
+            data = payload.get("data")
+            if not isinstance(data, str) or not data:
+                raise ValueError("missing 'data' (base64 PDF)")
+            scheme = payload.get("scheme") or "cghs"
+            if scheme not in ("cghs", "railway"):
+                raise ValueError(f"unknown scheme: {scheme!r}")
+            filename = str(payload.get("filename") or "upload.pdf")
+            if not filename.lower().endswith(".pdf"):
+                raise ValueError("only PDF uploads are supported")
+            try:
+                raw = base64.b64decode(data, validate=True)
+            except Exception as exc:
+                raise ValueError(f"invalid base64 PDF data: {exc}") from exc
+            if len(raw) > 5_000_000:
+                raise ValueError("PDF exceeds the 5 MB limit")
+            if not raw.startswith(b"%PDF"):
+                raise ValueError("decoded file is not a PDF")
+
+            from .extraction import extract_bill
+
+            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+                tmp.write(raw)
+                tmp_path = tmp.name
+            try:
+                result = extract_bill(tmp_path, scheme=scheme)
+                out = result.to_dict()
+                out["source"]["filename"] = filename  # keep the client's name
+                self._send_json(out, 200)
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:  # honest failure, never a fake success
+            self._send_json({"error": f"extraction failed: {exc}"}, 500)
 
 
 def make_handler(ctx: AppContext):

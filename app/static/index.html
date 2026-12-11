@@ -391,7 +391,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
       el(scheme,'pdfSize').textContent=(file.size/1024/1024).toFixed(2)+' MB · Selected locally';
       el(scheme,'pdfMeta').hidden=false;el(scheme,'pdfTitle').textContent=file.name;
       el(scheme,'pdfStatus').textContent='PDF selected';el(scheme,'pdfStatus').className='tag gold';
-      toast(`${labels[scheme]}: hospital PDF selected. Backend extraction is not connected yet.`);
+      toast(`${labels[scheme]}: hospital PDF selected.`);
     };
     el(scheme,'choosePdf').addEventListener('click',()=>pdfInput.click());
     pdfInput.addEventListener('change',()=>showPdf(pdfInput.files[0]));
@@ -450,6 +450,327 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
   }
   $('closePreview').addEventListener('click',()=>$('previewModal').classList.remove('show'));
   $('previewModal').addEventListener('click',e=>{if(e.target===$('previewModal'))$('previewModal').classList.remove('show');});
+})();
+</script>
+<style>
+/* Phase 2 — extraction review marks and discrepancy panel */
+.field input.review-mark,.field select.review-mark{outline:1.5px solid #d9a441;background:#fffaf0}
+.extract-panel{border:1px solid var(--line);border-radius:13px;background:linear-gradient(145deg,#fcfdfe,#f7f8fa);padding:13px 15px;margin-top:14px}
+.extract-panel .ex-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:10px;color:var(--soft)}
+.extract-panel .ex-head strong{color:var(--ink);font-size:11px}
+.warn-list{margin-top:9px;display:flex;flex-direction:column;gap:6px}
+.warn-item{font-size:9.5px;line-height:1.45;padding:7px 9px;border-radius:8px;border:1px solid #f0dfb0;background:#fff8e8;color:#6e5100}
+.warn-item.sev-error{border-color:#f3c1c1;background:#fff2f2;color:#8a2b2b}
+.warn-item.sev-info{border-color:#cfdcf3;background:#f4f8ff;color:#31507e}
+.ex-ok{font-size:9.5px;padding:7px 9px;border-radius:8px;border:1px solid #cfe8d2;background:#f2fbf4;color:#22663a}
+.ex-extras{margin-top:9px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:5px 14px;font-size:9.5px;color:var(--soft)}
+.ex-extras b{color:var(--ink);font-weight:650}
+.corr-list{margin-top:9px;font-size:9.5px}
+.corr-list .corr{padding:5px 8px;border:1px dashed #d9a441;border-radius:7px;background:#fffaf0;color:#6e5100;margin-top:4px}
+.dept-tab em{font-style:normal;font-size:8px;color:var(--aub);background:#f3eaf3;border-radius:5px;padding:1px 4px;margin-left:3px}
+tr.row-review td{background:#fffaf0}
+tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
+</style>
+<script>
+/* Phase 2 — hospital PDF extraction wiring: real POST /api/extract calls,
+   patient/finance population with source-linked review marks, dynamic
+   department tabs with per-row evidence, a discrepancy panel, and user
+   corrections recorded separately from the original extracted values. */
+(function(){
+  const $ = id => document.getElementById(id);
+  const toast = msg => { const el=$('toast'); if(!el) return; el.textContent=msg; el.classList.add('show'); clearTimeout(window.__gcsXToast); window.__gcsXToast=setTimeout(()=>el.classList.remove('show'),3600); };
+  const esc = s => String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const sid = (scheme,id) => scheme==='cghs' ? id : 'rw'+id[0].toUpperCase()+id.slice(1);
+  const el = (scheme,id) => $(sid(scheme,id));
+  const schemes = ['cghs','railway'];
+  const state = {};   // scheme -> {data, originals:{inputId: value}}
+
+  /* input id -> {g: extraction group, k: key inside group, out: claim save key} */
+  const FIELDS = [
+    {id:'patientName', g:'patient', k:'patient_name', out:'patient_name'},
+    {id:'patientAge',  g:'patient', k:'age', out:'age_raw'},
+    {id:'patientSex',  g:'patient', k:'sex', out:'sex'},
+    {id:'uhid',        g:'patient', k:'uhid', out:'uhid'},
+    {id:'ipNumber',    g:'patient', k:'ip_number', out:'ip_number'},
+    {id:'doctor',      g:'patient', k:'doctor', out:'doctor'},
+    {id:'speciality',  g:'patient', k:'speciality', out:'speciality'},
+    {id:'wardBed',     g:'patient', k:'__wardBed', out:'ward_bed'},
+    {id:'doa',         g:'bill',    k:'admission_datetime', out:'doa_raw'},
+    {id:'dod',         g:'bill',    k:'discharge_datetime', out:'dod_raw'},
+    {id:'billNumber',  g:'bill',    k:'bill_number', out:'bill_number'},
+    {id:'billDate',    g:'bill',    k:'bill_date', out:'bill_date_raw'},
+    {id:'serviceAmount',      g:'finance', k:'service_amount', out:'service_amount'},
+    {id:'totalDiscount',      g:'finance', k:'total_discount', out:'total_discount'},
+    {id:'afterDiscount',      g:'finance', k:'service_amount_after_discount', out:'amount_after_discount'},
+    {id:'billOfSupply',       g:'finance', k:'bill_of_supply', out:'bill_of_supply'},
+    {id:'taxInvoice',         g:'finance', k:'tax_invoice', out:'tax_invoice'},
+    {id:'totalPayable',       g:'finance', k:'total_payable_amount', out:'total_payable'},
+    {id:'authorizationAmount',g:'finance', k:'authorization_amount', out:'authorization_amount'},
+    {id:'depositCash',        g:'finance', k:'deposit', out:'deposit_cash'},
+    {id:'depositNonCash',     g:'finance', k:'deposit_non_cash', out:'deposit_non_cash'},
+    {id:'toPayCash',          g:'finance', k:'to_pay', out:'to_pay_cash'},
+    {id:'toPayNonCash',       g:'finance', k:'to_pay_non_cash', out:'to_pay_non_cash'},
+    {id:'toBeRefunded',       g:'finance', k:'refund', out:'refunded'},
+    {id:'netPayable',         g:'finance', k:'net_payable', out:'net_payable'},
+    {id:'amountInWords',      g:'finance', k:'amount_in_words', out:'amount_in_words'}
+  ];
+  function evOf(data, f){
+    if(f.g === 'finance') return (data.finance && data.finance.fields && data.finance.fields[f.k]) || null;
+    return (data[f.g] && data[f.g][f.k]) || null;
+  }
+  function readB64(file){
+    return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]||''); r.onerror=()=>rej(r.error||new Error('read failed')); r.readAsDataURL(file); });
+  }
+
+  function ensurePanel(scheme){
+    let p = el(scheme,'extractionPanel');
+    if(p) return p;
+    const tabs = el(scheme,'deptTabs');
+    if(!tabs) return null;
+    p = document.createElement('div');
+    p.className='extract-panel'; p.id = sid(scheme,'extractionPanel'); p.hidden = true;
+    tabs.closest('section').parentNode.insertBefore(p, tabs.closest('section'));
+    return p;
+  }
+
+  function renderPanel(scheme){
+    const st = state[scheme]; const p = ensurePanel(scheme); if(!p) return;
+    if(!st){ p.hidden = true; return; }
+    const d = st.data;
+    const warn = (d.warnings||[]);
+    const okCodes = warn.filter(w=>w.severity==='warning'||w.severity==='error');
+    let html = '<div class="ex-head"><strong>Extracted: '+esc(d.source.filename)+'</strong>'+
+      '<span>'+d.source.pages+' pages</span><span>sha256 '+esc(d.source.sha256.slice(0,16))+'…</span>'+
+      '<span>'+d.stats.department_count+' departments · '+d.stats.item_count+' items</span>'+
+      '<span>'+warn.length+' warning'+(warn.length===1?'':'s')+'</span></div>';
+    if(!warn.length){
+      html += '<div class="ex-ok">All printed totals reconcile against independently summed source rows — no discrepancies.</div>';
+    } else {
+      html += '<div class="warn-list">'+warn.map(w=>
+        '<div class="warn-item sev-'+esc(w.severity)+'"><b>'+esc(w.code)+'</b>'+(w.page?' · p.'+w.page:'')+' — '+esc(w.message)+'</div>'
+      ).join('')+'</div>';
+    }
+    /* header fields that have no input on the form — preserved for review */
+    const used = new Set(FIELDS.filter(f=>f.g!=='finance').map(f=>f.k));
+    const extras = [];
+    ['patient','bill'].forEach(group=>{
+      Object.keys(d[group]||{}).forEach(k=>{
+        if(used.has(k)) return;
+        const ev = d[group][k];
+        extras.push('<div><b>'+esc(k.replace(/_/g,' '))+'</b>: '+esc(ev.value==null?'— not printed —':ev.value)+'</div>');
+      });
+    });
+    if(extras.length) html += '<div class="ex-extras">'+extras.join('')+'</div>';
+    const t = d.totals||{};
+    html += '<div class="ex-extras"><div><b>Page-1 dept sum</b>: '+esc(t.page1_department_sum||'—')+'</div>'+
+      '<div><b>Printed service amount</b>: '+esc(t.printed_service_amount||'—')+'</div>'+
+      '<div><b>Printed payer total</b>: '+esc(t.printed_payer_total||'—')+'</div>'+
+      '<div><b>Printed patient total</b>: '+esc(t.printed_patient_total||'—')+'</div>'+
+      '<div><b>Printed grand total</b>: '+esc(t.printed_grand_total||'—')+'</div></div>';
+    const corr = currentCorrections(scheme);
+    html += '<div class="corr-list" id="'+sid(scheme,'corrList')+'">'+corrHtml(corr)+'</div>';
+    p.innerHTML = html;
+    p.hidden = false;
+  }
+  function corrHtml(corr){
+    if(!corr.length) return '<span style="color:var(--muted)">No user corrections yet — original extracted values are preserved.</span>';
+    return corr.map(c=>'<div class="corr">Corrected <b>'+esc(c.field)+'</b>: “'+esc(c.original)+'” → “'+esc(c.value)+'”</div>').join('');
+  }
+  function currentCorrections(scheme){
+    const st = state[scheme]; if(!st) return [];
+    const out = [];
+    Object.keys(st.originals).forEach(id=>{
+      const input = $(id); if(!input) return;
+      const v = String(input.value||'').trim();
+      if(v !== st.originals[id]) out.push({field:id, original:st.originals[id], value:v});
+    });
+    return out;
+  }
+  function refreshCorrections(scheme){
+    const list = el(scheme,'corrList');
+    if(list) list.innerHTML = corrHtml(currentCorrections(scheme));
+  }
+
+  function markField(scheme, id, ev){
+    const input = el(scheme, id); if(!input || !ev) return;
+    input.classList.toggle('review-mark', !!ev.review);
+    const bits = [];
+    if(ev.page) bits.push('source: page '+ev.page);
+    if(ev.raw) bits.push('printed: “'+ev.raw+'”');
+    if(ev.note) bits.push(ev.note);
+    if(ev.value==null) bits.push('not printed on the bill');
+    if(ev.review) bits.push('needs review');
+    input.title = bits.join(' · ');
+  }
+
+  function renderDept(scheme, dept){
+    const body = el(scheme,'deptRows'); if(!body) return;
+    if(!dept){ body.innerHTML='<tr><td class="empty-cell" colspan="8">Upload a hospital PDF to populate this department.</td></tr>'; return; }
+    const suffix = dept.section==='patient_payable' ? ' · patient' : '';
+    body.innerHTML = dept.items.map(it=>{
+      const ref = [it.pmis_reference].concat(it.alias_parts||[]).filter(Boolean).join(', ');
+      const cls = it.review==='review' ? ' class="row-review"' : '';
+      const qty = (it.qty_raw||'—') + (it.unit?' '+it.unit:'');
+      const title = 'raw: '+String(it.raw_text||'').replace(/\n/g,' | ').slice(0,180)+' · check: '+it.check+' · confidence: '+it.confidence;
+      return '<tr'+cls+' title="'+esc(title)+'">'+
+        '<td class="mono">'+esc(it.sl_no||'—')+(it.service_code?' / '+esc(it.service_code):'')+'</td>'+
+        '<td>'+esc(it.item_name||it.description_raw||'—')+'</td>'+
+        '<td class="mono">'+esc(it.hsn||'—')+'</td>'+
+        '<td class="mono">'+esc(ref||'—')+'</td>'+
+        '<td>'+esc(qty)+'</td>'+
+        '<td>'+esc(it.unit_rate_raw||'—')+'</td>'+
+        '<td>'+esc(it.amount_raw||'—')+(it.check==='amount_mismatch'?' ⚠':'')+'</td>'+
+        '<td>p.'+esc(it.source_page)+suffix+'</td></tr>';
+    }).join('') || '<tr><td class="empty-cell" colspan="8">No rows in this department.</td></tr>';
+  }
+
+  function renderTabs(scheme, data){
+    const tabs = el(scheme,'deptTabs'); if(!tabs) return;
+    tabs.querySelectorAll('[data-xdept]').forEach(b=>b.remove());
+    tabs.querySelectorAll('[data-dept]').forEach(b=>{ b.style.display='none'; b.classList.remove('active'); });
+    const depts = data.departments||[];
+    depts.forEach((d,i)=>{
+      const b = document.createElement('button');
+      b.className = 'dept-tab'+(i===0?' active':'');
+      b.setAttribute('data-xdept', String(i));
+      b.innerHTML = esc(d.name)+(d.section==='patient_payable'?'<em>patient</em>':'')+' <span>'+d.items.length+'</span>';
+      b.addEventListener('click', ()=>{
+        tabs.querySelectorAll('.dept-tab').forEach(x=>x.classList.remove('active'));
+        b.classList.add('active');
+        renderDept(scheme, d);
+      });
+      tabs.appendChild(b);
+    });
+    renderDept(scheme, depts[0]||null);
+    const status = el(scheme,'deptStatus');
+    if(status){ status.textContent = depts.length+' departments · '+data.stats.item_count+' items · extracted'; status.className='tag gold'; }
+    /* reconciliation metrics from printed totals */
+    const t = data.totals||{};
+    const setM = (id,v)=>{ const m=el(scheme,id); if(m&&v) m.textContent='₹'+v; };
+    setM('hospitalTotal', t.printed_service_amount);
+    setM('payerTotal', t.printed_payer_total);
+    setM('patientTotal', t.printed_patient_total);
+  }
+
+  function applyExtraction(scheme, data){
+    const originals = {};
+    FIELDS.forEach(f=>{
+      let ev;
+      if(f.k === '__wardBed'){
+        const w = data.patient.ward_name, b = data.patient.bed_no;
+        const parts = [w&&w.value, b&&b.value].filter(Boolean);
+        ev = parts.length ? {value: parts.join(' / '), raw: parts.join(' / '), page: (w&&w.page)||(b&&b.page), review:false, note:'ward + bed combined for display; both originals kept in extraction'} : null;
+      } else {
+        ev = evOf(data, f);
+      }
+      const input = el(scheme, f.id);
+      if(!input) return;
+      if(ev && ev.value != null){
+        if(input.tagName === 'SELECT'){
+          const ok = [...input.options].some(o=>o.value===ev.value);
+          input.value = ok ? ev.value : '';
+        } else {
+          input.value = ev.value;
+        }
+        originals[f.id] = String(ev.value);
+      }
+      markField(scheme, f.id, ev || {value:null, review:false, note:'label not found on this bill'});
+    });
+    state[scheme] = {data, originals};
+    renderPanel(scheme);
+    renderTabs(scheme, data);
+    /* live correction tracking */
+    Object.keys(originals).forEach(id=>{
+      const input = el(scheme, id);
+      if(input && !input.dataset.corrTrack){
+        input.dataset.corrTrack = '1';
+        input.addEventListener('change', ()=>refreshCorrections(scheme));
+      }
+    });
+  }
+
+  function resetExtraction(scheme){
+    delete state[scheme];
+    const p = el(scheme,'extractionPanel'); if(p){ p.hidden = true; p.innerHTML=''; }
+    const tabs = el(scheme,'deptTabs');
+    if(tabs){
+      tabs.querySelectorAll('[data-xdept]').forEach(b=>b.remove());
+      tabs.querySelectorAll('[data-dept]').forEach((b,i)=>{ b.style.display=''; b.classList.toggle('active', i===0); });
+    }
+    const body = el(scheme,'deptRows');
+    if(body) body.innerHTML='<tr><td class="empty-cell" colspan="8">Upload a hospital PDF to populate this department.</td></tr>';
+    const status = el(scheme,'deptStatus');
+    if(status){ status.textContent='Awaiting hospital PDF'; status.className='tag'; }
+    ['hospitalTotal','payerTotal','patientTotal'].forEach(id=>{ const m=el(scheme,id); if(m) m.textContent='—'; });
+  }
+
+  async function runExtraction(scheme, file){
+    if(!file) return;
+    if(file.type!=='application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) return;
+    const status = el(scheme,'deptStatus');
+    if(status){ status.textContent='Extracting every page…'; status.className='tag gold'; }
+    toast('Extracting hospital PDF — reading header, summary and all department pages…');
+    try{
+      const b64 = await readB64(file);
+      const res = await fetch('api/extract', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({filename:file.name, scheme, data:b64})});
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok || !data.source){
+        if(status){ status.textContent='Extraction failed'; status.className='tag'; }
+        toast('Extraction failed: '+(data.error||('HTTP '+res.statusText)));
+        return;
+      }
+      applyExtraction(scheme, data);
+      const w = (data.warnings||[]).length;
+      toast('Extraction complete · '+data.stats.item_count+' items · '+data.stats.department_count+' departments · '+w+' warning'+(w===1?'':'s'));
+    }catch(err){
+      if(status){ status.textContent='Extraction failed'; status.className='tag'; }
+      toast('Extraction failed: '+(err&&err.message||err));
+    }
+  }
+
+  /* ---- wire upload controls (runs after the starter's own listeners) ---- */
+  for(const scheme of schemes){
+    const input = el(scheme,'hospitalPdf');
+    const drop = el(scheme,'pdfDrop');
+    if(input) input.addEventListener('change', ()=>runExtraction(scheme, input.files[0]));
+    if(drop) drop.addEventListener('drop', e=>{ const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0]; runExtraction(scheme, f); });
+    const removeBtn = el(scheme,'removePdf');
+    if(removeBtn) removeBtn.addEventListener('click', ()=>resetExtraction(scheme));
+    const newBtn = el(scheme,'newClaimBtn');
+    if(newBtn) newBtn.addEventListener('click', ()=>resetExtraction(scheme));
+  }
+
+  /* ---- save with extraction snapshot + corrections recorded separately ----
+     Exposed as GCSX.saveDraft; a tiny script after the Phase 1 block swaps
+     it in (window.GCS is created by that later script). */
+  window.GCSX = {};
+  window.GCSX.saveDraft = async function(scheme){
+    try{
+      const g = id => $(scheme==='cghs'?id:'rw'+id[0].toUpperCase()+id.slice(1));
+      const val = id => { const n=g(id); return n?String(n.value||'').trim():''; };
+      const pick = group => { const out={}; FIELDS.filter(f=>f.g===group).forEach(f=>{ const v=val(f.id); if(v) out[f.out]=v; }); return out; };
+      const wardBtn = document.querySelector('#page-'+scheme+' [data-ward].active');
+      const portal = g('portalPaste');
+      const st = state[scheme];
+      const payload = {
+        scheme,
+        title: pick('patient').patient_name || pick('bill').bill_number || (scheme==='cghs'?'CGHS draft':'Railway draft'),
+        ward_category: wardBtn ? wardBtn.getAttribute('data-ward') : 'semi',
+        patient: pick('patient'),
+        bill: pick('bill'),
+        finance: pick('finance'),
+        portal_raw: portal ? String(portal.value||'').trim() : '',
+        extraction: st ? st.data : null,
+        corrections: st ? currentCorrections(scheme).map(c=>Object.assign({at:new Date().toISOString()}, c)) : []
+      };
+      const res = await fetch('api/claims',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok || !data.saved){ toast('Save failed: '+(data.error||('HTTP '+res.statusText))); return; }
+      toast('Draft saved locally · '+String(data.scheme).toUpperCase()+' · '+data.claim_id+(payload.corrections.length?' · '+payload.corrections.length+' correction(s) recorded':''));
+      window.GCS && window.GCS.refreshSaved && window.GCS.refreshSaved();
+    }catch(err){ toast('Save failed: '+(err&&err.message||err)); }
+  };
 })();
 </script>
 <script>
@@ -533,6 +854,11 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
   window.GCS={saveDraft:saveDraft,refreshSaved:refreshSaved,healthCheck:healthCheck};
   healthCheck(); refreshSaved();
 })();
+</script>
+<script>
+/* Phase 2 final step: the extraction-aware save (with snapshot + corrections)
+   replaces the Phase 1 saveDraft defined above. */
+if(window.GCS && window.GCSX && window.GCSX.saveDraft){ window.GCS.saveDraft = window.GCSX.saveDraft; }
 </script>
 </body>
 </html>
