@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="GovClaim Studio — focused hospital bill and government claim preparation workspace.">
+<title>GovClaim Studio — Billing Workspace</title>
+<style>
+:root{
+  --aub:#3A0F34;--aub2:#55214d;--gold:#EAAA00;--ice:#DDE3E8;
+  --ink:#22252b;--muted:#77818d;--soft:#53606d;--line:#e0e5ea;
+  --paper:#fff;--canvas:#f5f7f9;--pale:#fafbfd;--lav:#f4eef4;
+  --green:#1c714b;--green-bg:#eaf5ef;--amber:#805600;--amber-bg:#fff6df;
+  --red:#a33d36;--red-bg:#fff0ee;--shadow:0 12px 34px rgba(32,25,36,.065);
+  --shadow-sm:0 4px 14px rgba(32,25,36,.055);--r:16px;--rs:11px;
+  --sans:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--canvas);color:var(--ink);font:14px/1.5 var(--sans);letter-spacing:-.012em}
+button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.48}a{color:inherit;text-decoration:none}
+.app{min-height:100vh;display:grid;grid-template-columns:248px minmax(0,1fr)}
+.sidebar{position:sticky;top:0;height:100vh;background:#fff;border-right:1px solid var(--line);padding:20px 14px;display:flex;flex-direction:column;z-index:10}
+.brand{display:flex;align-items:center;gap:11px;padding:2px 9px 22px}.brand-mark{width:39px;height:39px;border-radius:13px;background:linear-gradient(145deg,var(--aub),#5d2856);display:grid;place-items:center;color:#fff;box-shadow:0 7px 16px #3a0f3426}.brand-mark svg{width:23px;height:23px}.brand-name{font-weight:800;font-size:15px;letter-spacing:-.035em}.brand-sub{font-size:10px;color:var(--muted);margin-top:1px;letter-spacing:.04em}
+.side-label{padding:12px 12px 7px;color:#9aa2ab;font-size:9px;font-weight:800;letter-spacing:.13em;text-transform:uppercase}.nav{display:grid;gap:5px}.nav-btn{height:43px;display:flex;align-items:center;gap:11px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:#606a75;text-align:left;font-size:12px;font-weight:650;transition:background .18s,color .18s,transform .18s}.nav-btn svg{width:17px;height:17px;opacity:.78}.nav-btn:hover{background:#f5f2f5;color:var(--aub)}.nav-btn.active{background:var(--aub);color:#fff;box-shadow:0 6px 16px #3a0f3423}.nav-btn.active svg{opacity:1}.nav-count{margin-left:auto;border-radius:99px;background:#ffffff26;padding:2px 7px;font-size:9px}.side-bottom{margin-top:auto}.local-card{margin:16px 5px 0;padding:12px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(145deg,#fff,#faf7fb)}.local-row{display:flex;align-items:center;gap:8px;font-size:10px;font-weight:750}.pulse{width:7px;height:7px;border-radius:50%;background:#d39a13;box-shadow:0 0 0 4px #eaaa0020}.local-card p{margin:7px 0 0;color:var(--muted);font-size:9px;line-height:1.45}
+.main{min-width:0}.topbar{height:70px;padding:0 30px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);background:#ffffffd9;backdrop-filter:blur(14px);position:sticky;top:0;z-index:8}.crumb{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:11px}.crumb strong{color:var(--ink);font-weight:750}.top-actions{display:flex;align-items:center;gap:9px}.backend-chip{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid #eadcae;border-radius:99px;background:var(--amber-bg);color:#765300;font-size:10px;font-weight:750}.backend-chip i{width:6px;height:6px;border-radius:50%;background:var(--gold)}.avatar{height:31px;width:31px;border-radius:10px;display:grid;place-items:center;background:var(--lav);color:var(--aub);font-size:11px;font-weight:800}
+.content{max-width:1500px;margin:0 auto;padding:27px 30px 60px}.page{display:none;animation:rise .25s ease both}.page.active{display:block}@keyframes rise{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:20px}.eyebrow{font-size:9px;font-weight:850;letter-spacing:.15em;text-transform:uppercase;color:#9a8397;margin-bottom:6px}.page-head h1{font-size:27px;line-height:1.15;letter-spacing:-.055em;margin:0 0 5px}.page-head p{font-size:12px;color:var(--muted);margin:0}.head-actions{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:#fff;color:var(--aub);border-radius:9px;padding:9px 13px;min-height:36px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:11px;font-weight:750;transition:transform .17s,box-shadow .17s,border .17s}.btn:hover:not(:disabled){transform:translateY(-1px);box-shadow:var(--shadow-sm);border-color:#c6b7c5}.btn svg{width:14px;height:14px}.btn.primary{background:var(--aub);border-color:var(--aub);color:#fff}.btn.gold{background:var(--gold);border-color:var(--gold);color:#2b2414}.btn.soft{background:#f8f5f8}.btn.small{padding:6px 9px;min-height:29px;font-size:10px}.btn.ghost{background:transparent;border-color:transparent}.btn:focus-visible,.nav-btn:focus-visible,.ward-option:focus-visible{outline:3px solid #eaaa0066;outline-offset:2px}
+.workflow{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:17px}.wf-step{display:flex;align-items:center;gap:10px;padding:11px 13px;border:1px solid var(--line);background:#fff;border-radius:12px;min-width:0}.wf-n{width:26px;height:26px;border-radius:9px;background:#f1eaf1;color:var(--aub);display:grid;place-items:center;font-size:10px;font-weight:850;flex:none}.wf-step.active{border-color:#c7adbf;box-shadow:inset 0 0 0 1px #c7adbf}.wf-step.active .wf-n{background:var(--aub);color:#fff}.wf-step strong{display:block;font-size:10px}.wf-step small{display:block;color:var(--muted);font-size:9px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:17px 18px;min-width:0}.card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:13px}.card-title{font-size:13px;font-weight:800;letter-spacing:-.025em}.card-desc{color:var(--muted);font-size:10px;margin-top:3px;line-height:1.5}.tag{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:99px;padding:4px 8px;font-size:9px;font-weight:750;color:#69737d;background:#fff;white-space:nowrap}.tag.purple{color:var(--aub);background:var(--lav);border-color:#eadfea}.tag.gold{color:#765300;background:var(--amber-bg);border-color:#f0dfaf}.tag.green{color:var(--green);background:var(--green-bg);border-color:#d4eadc}.tag .tiny-dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.grid-main{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(360px,.92fr);gap:14px;align-items:start}.upload-box{border:1.5px dashed #c7cdd4;border-radius:13px;padding:18px;background:linear-gradient(145deg,#fcfdfe,#f7f8fa);display:flex;align-items:center;justify-content:space-between;gap:14px;transition:border .18s,background .18s}.upload-box.drag{border-color:var(--gold);background:#fffaf0}.upload-left{display:flex;align-items:center;gap:12px;min-width:0}.upload-icon{width:42px;height:42px;border-radius:12px;background:#f0eaf0;color:var(--aub);display:grid;place-items:center;flex:none}.upload-icon svg{width:22px;height:22px}.upload-left strong{display:block;font-size:11px}.upload-left span{display:block;color:var(--muted);font-size:9px;margin-top:3px}.file-meta{margin-top:9px;padding:9px 10px;border-radius:9px;background:#f7f8fa;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:10px;color:var(--soft)}.file-meta strong{color:var(--ink)}.file-meta .file-size{color:var(--muted);font-size:9px}
+.patient-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 10px;margin-top:15px}.finance-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px 10px}.finance-grid .field input{font-variant-numeric:tabular-nums}.field{min-width:0}.field label{display:block;font-size:9px;color:#66717c;font-weight:750;margin-bottom:4px}.field input,.field select,.field textarea{width:100%;border:1px solid #dce2e7;border-radius:8px;background:#fff;min-height:34px;padding:7px 9px;color:var(--ink);outline:none;font-size:10px;transition:border .15s,box-shadow .15s}.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--aub);box-shadow:0 0 0 3px #3a0f3410}.field input::placeholder,.field textarea::placeholder{color:#adb5bd}.field .subfield{font-size:8px;color:#9aa2aa;margin-top:3px}
+.portal-area{width:100%;min-height:137px;resize:vertical;border:1px solid #dce2e7;border-radius:10px;background:#fbfcfd;padding:11px 12px;font:10px/1.55 var(--mono);outline:none;color:var(--ink)}.portal-area:focus{border-color:var(--aub);box-shadow:0 0 0 3px #3a0f3410}.portal-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:9px}.helper{font-size:9px;color:var(--muted)}.rate-layout{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center}.ward-selector{display:flex;gap:6px;padding:4px;border:1px solid var(--line);border-radius:11px;background:#f7f8fa}.ward-option{border:0;background:transparent;color:#67717c;border-radius:8px;padding:8px 11px;font-size:10px;font-weight:800;min-width:94px;transition:all .17s}.ward-option.active{background:var(--aub);color:#fff;box-shadow:0 4px 11px #3a0f3425}.ward-note{font-size:9px;color:var(--muted);margin-top:8px}.ward-note strong{color:var(--aub)}
+.rate-upload{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);background:#fbfcfd;border-radius:10px}.rate-upload .rate-icon{width:32px;height:32px;border-radius:9px;background:#fff2cf;color:#8b6200;display:grid;place-items:center}.rate-upload strong{font-size:10px;display:block}.rate-upload small{font-size:9px;color:var(--muted);display:block;margin-top:2px}.rate-upload .btn{margin-left:auto}
+.section-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.dept-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:3px 0 12px}.dept-tab{background:#fff;border:1px solid var(--line);border-radius:99px;padding:7px 10px;color:#64707b;font-size:9px;font-weight:750;transition:all .16s}.dept-tab.active{background:var(--aub);color:#fff;border-color:var(--aub)}.dept-tab span{display:inline-grid;place-items:center;min-width:16px;height:16px;margin-left:4px;padding:0 4px;border-radius:99px;background:#eef0f2;color:#65707a;font-size:8px}.dept-tab.active span{background:#ffffff30;color:#fff}
+.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:10px;background:#fff}table{border-collapse:collapse;width:100%;min-width:850px;font-size:9px}thead th{position:sticky;top:0;background:#f0f2f5;color:#606b75;font-size:8px;letter-spacing:.06em;text-transform:uppercase;text-align:left;padding:9px 8px;white-space:nowrap;border-bottom:1px solid var(--line);z-index:1}tbody td{padding:8px;border-bottom:1px solid #edf0f2;vertical-align:middle;color:#4a535d}tbody tr:last-child td{border-bottom:0}tbody tr:hover td{background:#fcfafc}.empty-cell{text-align:center!important;padding:28px!important;color:#9aa2aa!important}.mono{font-family:var(--mono)}
+.reconcile{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.metric{border:1px solid var(--line);border-radius:11px;padding:11px;background:linear-gradient(145deg,#fff,#fcfcfd)}.metric label{font-size:8px;color:#87919b;text-transform:uppercase;font-weight:850;letter-spacing:.08em}.metric strong{display:block;font-size:16px;letter-spacing:-.035em;margin-top:5px}.metric small{display:block;color:var(--muted);font-size:8px;margin-top:3px}.review-bar{margin-top:11px;padding:10px 12px;background:#fff8e8;border:1px solid #f0dfb0;border-radius:10px;display:flex;align-items:center;justify-content:space-between;gap:12px}.review-bar strong{display:block;font-size:10px;color:#6e5100}.review-bar span{font-size:9px;color:#917336}
+.bottom-actions{position:sticky;bottom:13px;margin-top:15px;padding:10px 12px;border:1px solid #dce1e6;border-radius:13px;background:#ffffffed;backdrop-filter:blur(12px);box-shadow:0 10px 30px #1a18200f;display:flex;align-items:center;justify-content:space-between;gap:12px;z-index:5}.bottom-actions strong{display:block;font-size:10px}.bottom-actions small{display:block;color:var(--muted);font-size:8px;margin-top:2px}.btn-row{display:flex;gap:7px;flex-wrap:wrap}
+.duplicate-layout{display:grid;grid-template-columns:1fr 1fr;gap:10px}.dup-empty{padding:16px;border:1px dashed #d9dfe4;background:#fafbfd;border-radius:10px;color:#89939d;font-size:10px;text-align:center}.dup-info{padding:11px;border:1px solid #e9e1ea;border-radius:10px;background:#fcf9fc}.dup-info strong{font-size:10px;color:var(--aub)}.dup-info p{margin:4px 0 0;color:var(--muted);font-size:9px}
+.saved-list{display:grid;gap:8px}.saved-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fff}.saved-row strong{font-size:10px}.saved-row small{display:block;color:var(--muted);font-size:9px;margin-top:3px}.settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.setting-line{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #edf0f2}.setting-line:last-child{border-bottom:0}.setting-line strong{font-size:10px}.setting-line small{display:block;font-size:9px;color:var(--muted);margin-top:2px}
+.railway-banner{padding:22px;border-radius:15px;background:linear-gradient(120deg,#3a0f34,#593052 65%,#79566e);color:#fff;position:relative;overflow:hidden}.railway-banner:after{content:"";position:absolute;width:230px;height:230px;border:1px solid #ffffff1c;border-radius:50%;right:-50px;top:-115px;box-shadow:0 0 0 25px #ffffff08,0 0 0 55px #ffffff06}.railway-banner h2{font-size:19px;letter-spacing:-.04em}.railway-banner p{color:#e8dce7;font-size:10px;max-width:650px;margin:6px 0 0}.railway-content{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.modal{position:fixed;inset:0;background:#17131b88;backdrop-filter:blur(5px);z-index:30;display:none;place-items:center;padding:18px}.modal.show{display:grid}.modal-panel{width:min(760px,100%);max-height:90vh;overflow:auto;background:#fff;border-radius:16px;box-shadow:0 30px 90px #0003}.modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 17px;border-bottom:1px solid var(--line)}.modal-head strong{font-size:12px}.modal-body{padding:18px}.modal-body h2{font-size:17px;margin-bottom:8px}.modal-body p{font-size:10px;color:var(--muted)}.preview-paper{border:1px solid var(--line);padding:25px;background:#fff;box-shadow:var(--shadow-sm);font-size:10px}.preview-paper h2{text-align:center;font-size:15px}.preview-paper table{min-width:0;font-size:9px}.toast{position:fixed;bottom:22px;left:50%;transform:translate(-50%,16px);opacity:0;pointer-events:none;background:#27212b;color:#fff;padding:10px 15px;border-radius:10px;font-size:10px;box-shadow:0 8px 24px #0003;transition:.2s;z-index:50;max-width:90vw;text-align:center}.toast.show{opacity:1;transform:translate(-50%,0)}
+@media(max-width:1120px){.app{grid-template-columns:220px minmax(0,1fr)}.grid-main{grid-template-columns:1fr}.patient-grid{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:relative;height:auto;padding:12px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 5px 12px}.side-label,.side-bottom{display:none}.nav{grid-template-columns:repeat(4,1fr)}.nav-btn{justify-content:center;padding:0 5px;font-size:9px;gap:5px}.nav-btn svg{width:14px}.topbar{height:54px;padding:0 15px}.content{padding:20px 14px 45px}.page-head{align-items:flex-start;flex-direction:column}.workflow{grid-template-columns:1fr 1fr}.patient-grid{grid-template-columns:1fr 1fr}.finance-grid{grid-template-columns:1fr 1fr}.rate-layout{grid-template-columns:1fr}.ward-selector{width:100%}.ward-option{flex:1;min-width:0}.reconcile{grid-template-columns:1fr 1fr}.settings-grid,.railway-content{grid-template-columns:1fr}.bottom-actions{position:static;align-items:flex-start;flex-direction:column}.bottom-actions .btn-row{width:100%}.bottom-actions .btn{flex:1}}
+@media(max-width:430px){.patient-grid{grid-template-columns:1fr 1fr}.workflow{gap:6px}.wf-step{padding:8px}.wf-step small{white-space:normal}.top-actions .backend-chip{font-size:0;padding:7px}.top-actions .backend-chip i{margin:0}.page-head h1{font-size:23px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.001ms!important;transition-duration:.001ms!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v18M3 12h18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M6 6h12v12H6z" stroke="currentColor" stroke-width="1.4" opacity=".45"/></svg></div>
+      <div><div class="brand-name">GovClaim Studio</div><div class="brand-sub">HOSPITAL BILLING WORKSPACE</div></div>
+    </div>
+    <div class="side-label">Billing workspace</div>
+    <nav class="nav" aria-label="Main navigation">
+      <button class="nav-btn active" data-page="cghs"><svg viewBox="0 0 24 24" fill="none"><path d="M4 5.5h16v13H4zM8 3v5m8-5v5M8 11h3m2 0h3m-8 4h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>CGHS Billing</button>
+      <button class="nav-btn" data-page="railway"><svg viewBox="0 0 24 24" fill="none"><rect x="5" y="3" width="14" height="15" rx="4" stroke="currentColor" stroke-width="1.6"/><path d="M8 7h8M8 12h2m4 0h2M8 21l3-3m5 3-3-3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Railway Billing</button>
+      <button class="nav-btn" data-page="saved"><svg viewBox="0 0 24 24" fill="none"><path d="M5 4h12l3 3v13H5zM8 4v6h8V4M8 20v-7h8v7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>Saved Bills<span class="nav-count" id="savedCount">0</span></button>
+      <button class="nav-btn" data-page="settings"><svg viewBox="0 0 24 24" fill="none"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" stroke="currentColor" stroke-width="1.6"/><path d="m19 13.5 1.3 1-.9 2-1.7-.2a7.6 7.6 0 0 1-1.3 1l-.2 1.7h-2.3l-.7-1.5a7.8 7.8 0 0 1-1.6 0l-.7 1.5H8.6l-.2-1.7a7.6 7.6 0 0 1-1.3-1l-1.7.2-.9-2 1.3-1a7 7 0 0 1 0-1.5l-1.3-1 .9-2 1.7.2a7.6 7.6 0 0 1 1.3-1l.2-1.7h2.3l.7 1.5a7.8 7.8 0 0 1 1.6 0l.7-1.5h2.3l.2 1.7a7.6 7.6 0 0 1 1.3 1l1.7-.2.9 2-1.3 1a7 7 0 0 1 0 1.5Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>Settings</button>
+    </nav>
+    <div class="side-bottom">
+      <div class="side-label">Workspace status</div>
+      <div class="local-card"><div class="local-row"><span class="pulse"></span>Phase 1 foundation loaded</div><p>Local data service is running: claim drafts and the CGHS catalogue are available. PDF extraction, base-rate column confirmation and final PDF generation arrive in later phases.</p></div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="crumb"><span>Workspace</span><span> / </span><strong id="breadcrumb">CGHS Billing</strong></div>
+      <div class="top-actions"><span class="backend-chip"><i></i>Checking local data service…</span><div class="avatar">GC</div></div>
+    </header>
+
+    <main class="content">
+
+      <section class="page active" id="page-cghs" data-scheme="cghs">
+        <div class="page-head">
+          <div><div class="eyebrow">Government claim preparation</div><h1>CGHS Billing</h1><p>Bring the hospital bill and CGHS portal data together in one claim.</p></div>
+          <div class="head-actions"><button class="btn" id="newClaimBtn">＋ New claim</button><button class="btn primary" id="saveClaimBtn">Save draft</button></div>
+        </div>
+        <div class="workflow" aria-label="Claim workflow">
+          <div class="wf-step active"><span class="wf-n">01</span><div><strong>Hospital bill</strong><small>Patient & bill details</small></div></div>
+          <div class="wf-step"><span class="wf-n">02</span><div><strong>Portal data</strong><small>Main claim rows</small></div></div>
+          <div class="wf-step"><span class="wf-n">03</span><div><strong>Department review</strong><small>Pharmacy & consumables</small></div></div>
+          <div class="wf-step"><span class="wf-n">04</span><div><strong>Final PDF</strong><small>Reconcile & generate</small></div></div>
+        </div>
+
+        <div class="grid-main">
+          <section class="card">
+            <div class="card-head"><div><div class="eyebrow">Input 01</div><div class="card-title">Hospital bill PDF</div><div class="card-desc">Upload the complete hospital bill. Patient details and department sections will be read across the document.</div></div><span class="tag" id="pdfStatus">No file selected</span></div>
+            <input id="hospitalPdf" type="file" accept="application/pdf,.pdf" hidden>
+            <div class="upload-box" id="pdfDrop">
+              <div class="upload-left"><div class="upload-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15.5v3A1.5 1.5 0 0 0 5.5 20h13A1.5 1.5 0 0 0 20 18.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><strong id="pdfTitle">Choose or drop a hospital PDF</strong><span>PDF · All pages · Patient header, bill summary and department rows</span></div></div>
+              <button class="btn primary" type="button" id="choosePdf">Select PDF</button>
+            </div>
+            <div class="file-meta" id="pdfMeta" hidden><div><strong id="pdfName">—</strong><div class="file-size" id="pdfSize"></div></div><button class="btn small" id="removePdf">Remove</button></div>
+            <div class="card-head" style="margin:17px 0 0"><div><div class="card-title">Patient & bill details</div><div class="card-desc">Extracted values will populate these fields; every value remains editable.</div></div><span class="tag gold">Source-linked fields</span></div>
+            <div class="patient-grid" id="patientFields">
+              <div class="field"><label>Patient name</label><input id="patientName" placeholder="Auto-filled from PDF"></div>
+              <div class="field"><label>Age</label><input id="patientAge" placeholder="Age"></div>
+              <div class="field"><label>Sex</label><select id="patientSex"><option value="">Select</option><option>Male</option><option>Female</option><option>Other</option></select></div>
+              <div class="field"><label>UHID</label><input id="uhid" placeholder="UHID"></div>
+              <div class="field"><label>IP number</label><input id="ipNumber" placeholder="IP number"></div>
+              <div class="field"><label>Hospital bill number</label><input id="billNumber" placeholder="Bill number"></div>
+              <div class="field"><label>Bill date</label><input id="billDate" placeholder="DD-MMM-YYYY"></div>
+              <div class="field"><label>DOA</label><input id="doa" placeholder="Date & time"></div>
+              <div class="field"><label>DOD</label><input id="dod" placeholder="Date & time"></div>
+              <div class="field"><label>Doctor</label><input id="doctor" placeholder="Doctor name"></div>
+              <div class="field"><label>Speciality</label><input id="speciality" placeholder="Speciality"></div>
+              <div class="field"><label>Ward / bed</label><input id="wardBed" placeholder="Ward and bed"></div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><div><div class="eyebrow">Input 02</div><div class="card-title">CGHS portal data paste</div><div class="card-desc">Paste the main billing/enhancement data copied from the CGHS portal. This remains separate from hospital PDF extraction.</div></div><span class="tag purple">Portal input</span></div>
+            <textarea class="portal-area" id="portalPaste" placeholder="Click here and paste the copied CGHS portal table…"></textarea>
+            <div class="portal-tools"><span class="helper">Original pasted content must be retained with the claim.</span><div class="btn-row"><button class="btn small" id="clearPaste">Clear</button><button class="btn primary small" id="parsePaste">Parse preview</button></div></div>
+            <div id="portalFeedback" class="helper" style="margin-top:9px">No portal rows parsed yet.</div>
+            <div id="portalPreview" style="margin-top:10px;display:none">
+              <div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Portal row preview</strong><span class="tag" id="portalRowCount">0 rows</span></div>
+              <div class="table-wrap"><table><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody id="portalRows"></tbody></table></div>
+            </div>
+            <div style="height:1px;background:var(--line);margin:17px 0"></div>
+            <div class="card-head"><div><div class="eyebrow">Rate input</div><div class="card-title">Semi-Private rate list</div><div class="card-desc">Upload your Semi-Private base rate list. It will be used for the three procedure-rate options below.</div></div><span class="tag gold">User supplied rates</span></div>
+            <input id="rateFile" type="file" accept=".pdf,.xlsx,.xls,.csv,.xlsm" hidden>
+            <div class="rate-upload"><div class="rate-icon">▤</div><div><strong id="rateTitle">No rate list selected</strong><small id="rateSub">PDF, Excel or CSV · Rate import backend pending</small></div><button class="btn small" id="chooseRate">Upload rate list</button></div>
+            <div style="height:1px;background:var(--line);margin:17px 0"></div>
+            <div class="rate-layout"><div><div class="card-title">Ward category</div><div class="card-desc">Select the category for this claim. The selected percentage applies to procedures only. Each scheme keeps its own rate-list import.</div></div>
+              <div class="ward-selector" role="group" aria-label="Ward category">
+                <button class="ward-option" data-scheme-ward="cghs" data-ward="general">General</button>
+                <button class="ward-option active" data-scheme-ward="cghs" data-ward="semi">Semi-Private</button>
+                <button class="ward-option" data-scheme-ward="cghs" data-ward="private">Private</button>
+              </div>
+            </div>
+            <div class="ward-note" id="wardNote"><strong>Semi-Private:</strong> uploaded base procedure rate × 1.00. No adjustment to medicines or consumables.</div>
+          </section>
+        </div>
+
+        <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Hospital bill footer</div><div class="card-title">Financial summary & payment details</div><div class="card-desc">These fields are intended to be extracted from the bill summary/footer pages and carried into the final PDF without mixing different payable amounts.</div></div><span class="tag purple">Footer extraction</span></div>
+          <div class="finance-grid" id="financeFields">
+            <div class="field"><label>Service amount (₹)</label><input id="serviceAmount" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Total discount (₹)</label><input id="totalDiscount" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Amount after discount (₹)</label><input id="afterDiscount" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Bill of Supply (₹)</label><input id="billOfSupply" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Tax Invoice (₹)</label><input id="taxInvoice" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Total payable (₹)</label><input id="totalPayable" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Authorization amount (₹)</label><input id="authorizationAmount" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Deposit — Cash (₹)</label><input id="depositCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Deposit — NonCash (₹)</label><input id="depositNonCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>To Pay — Cash (₹)</label><input id="toPayCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>To Pay — NonCash (₹)</label><input id="toPayNonCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>To be refunded (₹)</label><input id="toBeRefunded" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Net payable (₹)</label><input id="netPayable" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field" style="grid-column:span 2"><label>Amount in words</label><input id="amountInWords" placeholder="Amount in words from bill"></div>
+          </div>
+        </section>
+
+        <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Hospital bill annexures</div><div class="card-title">Pharmacy & consumables</div><div class="card-desc">Department rows extracted from the hospital PDF will appear here with item IDs, PMIS/HSN references, quantities, rates, amounts and source pages.</div></div><span class="tag" id="deptStatus">Awaiting hospital PDF</span></div>
+          <div class="dept-tabs" id="deptTabs" role="tablist">
+            <button class="dept-tab active" data-scheme-dept="cghs" data-dept="IP Pharmacy">IP Pharmacy <span>0</span></button>
+            <button class="dept-tab" data-scheme-dept="cghs" data-dept="OP Pharmacy">OP Pharmacy <span>0</span></button>
+            <button class="dept-tab" data-scheme-dept="cghs" data-dept="OT Pharmacy">OT Pharmacy <span>0</span></button>
+            <button class="dept-tab" data-scheme-dept="cghs" data-dept="Cathlab Consumables">Cathlab Consumables <span>0</span></button>
+            <button class="dept-tab" data-scheme-dept="cghs" data-dept="OT Consumables">OT Consumables <span>0</span></button>
+            <button class="dept-tab" data-scheme-dept="cghs" data-dept="Ward Consumables">Ward Consumables <span>0</span></button>
+          </div>
+          <div class="table-wrap"><table><thead><tr><th>Item ID / Code</th><th>Item description</th><th>HSN</th><th>PMIS / Reference</th><th>Qty</th><th>Unit rate</th><th>Amount</th><th>Source</th></tr></thead><tbody id="deptRows"><tr><td class="empty-cell" colspan="8">Upload a hospital PDF to populate this department.</td></tr></tbody></table></div>
+        </section>
+
+        <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Review & combine</div><div class="card-title">Duplicate medicine / consumable review</div><div class="card-desc">Same product and compatible specifications can be reviewed for merging. Different PMIS references alone do not prevent a candidate.</div></div><span class="tag gold">Approval required</span></div>
+          <div class="duplicate-layout"><div class="dup-info"><strong>Identity comparison</strong><p>Compare item code, medicine name, ingredient, strength, form, pack and unit. Preserve original amounts and source rows.</p></div><div class="dup-info"><strong>Safe merge controls</strong><p>Side-by-side preview · approve or reject · undo · separate payer categories · original-row history.</p></div></div>
+          <div class="dup-empty" style="margin-top:10px" id="dupEmpty">Duplicate candidates will appear after the department extraction backend is connected.</div>
+        </section>
+
+        <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Final claim</div><div class="card-title">Bill summary & reconciliation</div><div class="card-desc">Keep hospital gross, portal claim, patient payable and payer payable separate. Department annexures must not be counted twice.</div></div><span class="tag gold">Review required</span></div>
+          <div class="reconcile">
+            <div class="metric"><label>Hospital bill total</label><strong id="hospitalTotal">—</strong><small>From hospital PDF</small></div>
+            <div class="metric"><label>Portal claim total</label><strong id="portalTotal">—</strong><small>From pasted portal rows</small></div>
+            <div class="metric"><label>Payer payable</label><strong id="payerTotal">—</strong><small>From payer section</small></div>
+            <div class="metric"><label>Patient payable</label><strong id="patientTotal">—</strong><small>From patient section</small></div>
+          </div>
+          <div class="review-bar"><div><strong>Backend integration pending</strong><span>PDF extraction, rate matching, reconciliation and final document rendering are the next implementation tasks.</span></div><span class="tag gold">UI starter</span></div>
+        </section>
+
+        <div class="bottom-actions"><div><strong>CGHS claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small></div><div class="btn-row"><button class="btn" id="previewClaim">Preview layout</button><button class="btn" id="saveDraft">Save draft</button><button class="btn primary gold" id="generateClaim" disabled title="Connect the final PDF backend first">Generate final PDF</button></div></div>
+      </section>
+
+      <section class="page" id="page-railway">
+        <div class="page-head">
+          <div><div class="eyebrow">Railway government claim preparation</div><h1>Railway Billing</h1><p>Bring the hospital bill and Railway claim data together in one claim.</p></div>
+          <div class="head-actions"><button class="btn" id="rwNewClaimBtn">＋ New claim</button><button class="btn primary" id="rwSaveClaimBtn">Save draft</button></div>
+        </div>
+        <div class="workflow" aria-label="Claim workflow">
+          <div class="wf-step active"><span class="wf-n">01</span><div><strong>Hospital bill</strong><small>Patient & bill details</small></div></div>
+          <div class="wf-step"><span class="wf-n">02</span><div><strong>Portal data</strong><small>Main claim rows</small></div></div>
+          <div class="wf-step"><span class="wf-n">03</span><div><strong>Department review</strong><small>Pharmacy & consumables</small></div></div>
+          <div class="wf-step"><span class="wf-n">04</span><div><strong>Final PDF</strong><small>Reconcile & generate</small></div></div>
+        </div>
+
+        <div class="grid-main">
+          <section class="card">
+            <div class="card-head"><div><div class="eyebrow">Input 01</div><div class="card-title">Hospital bill PDF</div><div class="card-desc">Upload the complete hospital bill. Patient details and department sections will be read across the document.</div></div><span class="tag" id="rwPdfStatus">No file selected</span></div>
+            <input id="rwHospitalPdf" type="file" accept="application/pdf,.pdf" hidden>
+            <div class="upload-box" id="rwPdfDrop">
+              <div class="upload-left"><div class="upload-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15.5v3A1.5 1.5 0 0 0 5.5 20h13A1.5 1.5 0 0 0 20 18.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><strong id="rwPdfTitle">Choose or drop a hospital PDF</strong><span>PDF · All pages · Patient header, bill summary and department rows</span></div></div>
+              <button class="btn primary" type="button" id="rwChoosePdf">Select PDF</button>
+            </div>
+            <div class="file-meta" id="rwPdfMeta" hidden><div><strong id="rwPdfName">—</strong><div class="file-size" id="rwPdfSize"></div></div><button class="btn small" id="rwRemovePdf">Remove</button></div>
+            <div class="card-head" style="margin:17px 0 0"><div><div class="card-title">Patient & bill details</div><div class="card-desc">Extracted values will populate these fields; every value remains editable.</div></div><span class="tag gold">Source-linked fields</span></div>
+            <div class="patient-grid" id="rwPatientFields">
+              <div class="field"><label>Patient name</label><input id="rwPatientName" placeholder="Auto-filled from PDF"></div>
+              <div class="field"><label>Age</label><input id="rwPatientAge" placeholder="Age"></div>
+              <div class="field"><label>Sex</label><select id="rwPatientSex"><option value="">Select</option><option>Male</option><option>Female</option><option>Other</option></select></div>
+              <div class="field"><label>UHID</label><input id="rwUhid" placeholder="UHID"></div>
+              <div class="field"><label>IP number</label><input id="rwIpNumber" placeholder="IP number"></div>
+              <div class="field"><label>Hospital bill number</label><input id="rwBillNumber" placeholder="Bill number"></div>
+              <div class="field"><label>Bill date</label><input id="rwBillDate" placeholder="DD-MMM-YYYY"></div>
+              <div class="field"><label>DOA</label><input id="rwDoa" placeholder="Date & time"></div>
+              <div class="field"><label>DOD</label><input id="rwDod" placeholder="Date & time"></div>
+              <div class="field"><label>Doctor</label><input id="rwDoctor" placeholder="Doctor name"></div>
+              <div class="field"><label>Speciality</label><input id="rwSpeciality" placeholder="Speciality"></div>
+              <div class="field"><label>Ward / bed</label><input id="rwWardBed" placeholder="Ward and bed"></div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><div><div class="eyebrow">Input 02</div><div class="card-title">Railway claim data paste</div><div class="card-desc">Optional: paste claim rows copied from a Railway portal or approved claim source. This remains separate from hospital PDF extraction.</div></div><span class="tag purple">Portal input</span></div>
+            <textarea class="portal-area" id="rwPortalPaste" placeholder="Click here and paste the copied Railway claim table…"></textarea>
+            <div class="portal-tools"><span class="helper">Original pasted content must be retained with the claim.</span><div class="btn-row"><button class="btn small" id="rwClearPaste">Clear</button><button class="btn primary small" id="rwParsePaste">Parse preview</button></div></div>
+            <div id="rwPortalFeedback" class="helper" style="margin-top:9px">No portal rows parsed yet.</div>
+            <div id="rwPortalPreview" style="margin-top:10px;display:none">
+              <div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Portal row preview</strong><span class="tag" id="rwPortalRowCount">0 rows</span></div>
+              <div class="table-wrap"><table><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody id="rwPortalRows"></tbody></table></div>
+            </div>
+            <div style="height:1px;background:var(--line);margin:17px 0"></div>
+            <div class="card-head"><div><div class="eyebrow">Rate input</div><div class="card-title">Semi-Private rate list</div><div class="card-desc">Upload your Semi-Private base rate list. It will be used for the three procedure-rate options below.</div></div><span class="tag gold">User supplied rates</span></div>
+            <input id="rwRateFile" type="file" accept=".pdf,.xlsx,.xls,.csv,.xlsm" hidden>
+            <div class="rate-upload"><div class="rate-icon">▤</div><div><strong id="rwRateTitle">No rate list selected</strong><small id="rwRateSub">PDF, Excel or CSV · Rate import backend pending</small></div><button class="btn small" id="rwChooseRate">Upload rate list</button></div>
+            <div style="height:1px;background:var(--line);margin:17px 0"></div>
+            <div class="rate-layout"><div><div class="card-title">Ward category</div><div class="card-desc">Select the category for this claim. The selected percentage applies to procedures only. Each scheme keeps its own rate-list import.</div></div>
+              <div class="ward-selector" role="group" aria-label="Ward category">
+                <button class="ward-option" data-scheme-ward="railway" data-ward="general">General</button>
+                <button class="ward-option active" data-scheme-ward="railway" data-ward="semi">Semi-Private</button>
+                <button class="ward-option" data-scheme-ward="railway" data-ward="private">Private</button>
+              </div>
+            </div>
+            <div class="ward-note" id="rwWardNote"><strong>Semi-Private:</strong> uploaded base procedure rate × 1.00. No adjustment to medicines or consumables.</div>
+          </section>
+        </div>
+
+        <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Hospital bill footer</div><div class="card-title">Financial summary & payment details</div><div class="card-desc">These fields are intended to be extracted from the bill summary/footer pages and carried into the final PDF without mixing different payable amounts.</div></div><span class="tag purple">Footer extraction</span></div>
+          <div class="finance-grid" id="rwFinanceFields">
+            <div class="field"><label>Service amount (₹)</label><input id="rwServiceAmount" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Total discount (₹)</label><input id="rwTotalDiscount" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Amount after discount (₹)</label><input id="rwAfterDiscount" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Bill of Supply (₹)</label><input id="rwBillOfSupply" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Tax Invoice (₹)</label><input id="rwTaxInvoice" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Total payable (₹)</label><input id="rwTotalPayable" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Authorization amount (₹)</label><input id="rwAuthorizationAmount" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Deposit — Cash (₹)</label><input id="rwDepositCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Deposit — NonCash (₹)</label><input id="rwDepositNonCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>To Pay — Cash (₹)</label><input id="rwToPayCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>To Pay — NonCash (₹)</label><input id="rwToPayNonCash" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>To be refunded (₹)</label><input id="rwToBeRefunded" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field"><label>Net payable (₹)</label><input id="rwNetPayable" inputmode="decimal" placeholder="From bill"></div>
+            <div class="field" style="grid-column:span 2"><label>Amount in words</label><input id="rwAmountInWords" placeholder="Amount in words from bill"></div>
+          </div>
+        </section>
+
+        <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Hospital bill annexures</div><div class="card-title">Pharmacy & consumables</div><div class="card-desc">Department rows extracted from the hospital PDF will appear here with item IDs, PMIS/HSN references, quantities, rates, amounts and source pages.</div></div><span class="tag" id="rwDeptStatus">Awaiting hospital PDF</span></div>
+          <div class="dept-tabs" id="rwDeptTabs" role="tablist">
+            <button class="dept-tab active" data-scheme-dept="railway" data-dept="IP Pharmacy">IP Pharmacy <span>0</span></button>
+            <button class="dept-tab" data-scheme-dept="railway" data-dept="OP Pharmacy">OP Pharmacy <span>0</span></button>
+            <button class="dept-tab" data-scheme-dept="railway" data-dept="OT Pharmacy">OT Pharmacy <span>0</span></button>
+            <button class="dept-tab" data-scheme-dept="railway" data-dept="Cathlab Consumables">Cathlab Consumables <span>0</span></button>
+            <button class="dept-tab" data-scheme-dept="railway" data-dept="OT Consumables">OT Consumables <span>0</span></button>
+            <button class="dept-tab" data-scheme-dept="railway" data-dept="Ward Consumables">Ward Consumables <span>0</span></button>
+          </div>
+          <div class="table-wrap"><table><thead><tr><th>Item ID / Code</th><th>Item description</th><th>HSN</th><th>PMIS / Reference</th><th>Qty</th><th>Unit rate</th><th>Amount</th><th>Source</th></tr></thead><tbody id="rwDeptRows"><tr><td class="empty-cell" colspan="8">Upload a hospital PDF to populate this department.</td></tr></tbody></table></div>
+        </section>
+
+        <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Review & combine</div><div class="card-title">Duplicate medicine / consumable review</div><div class="card-desc">Same product and compatible specifications can be reviewed for merging. Different PMIS references alone do not prevent a candidate.</div></div><span class="tag gold">Approval required</span></div>
+          <div class="duplicate-layout"><div class="dup-info"><strong>Identity comparison</strong><p>Compare item code, medicine name, ingredient, strength, form, pack and unit. Preserve original amounts and source rows.</p></div><div class="dup-info"><strong>Safe merge controls</strong><p>Side-by-side preview · approve or reject · undo · separate payer categories · original-row history.</p></div></div>
+          <div class="dup-empty" style="margin-top:10px" id="rwDupEmpty">Duplicate candidates will appear after the department extraction backend is connected.</div>
+        </section>
+
+        <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Final claim</div><div class="card-title">Bill summary & reconciliation</div><div class="card-desc">Keep hospital gross, portal claim, patient payable and payer payable separate. Department annexures must not be counted twice.</div></div><span class="tag gold">Review required</span></div>
+          <div class="reconcile">
+            <div class="metric"><label>Hospital bill total</label><strong id="rwHospitalTotal">—</strong><small>From hospital PDF</small></div>
+            <div class="metric"><label>Portal claim total</label><strong id="rwPortalTotal">—</strong><small>From pasted portal rows</small></div>
+            <div class="metric"><label>Payer payable</label><strong id="rwPayerTotal">—</strong><small>From payer section</small></div>
+            <div class="metric"><label>Patient payable</label><strong id="rwPatientTotal">—</strong><small>From patient section</small></div>
+          </div>
+          <div class="review-bar"><div><strong>Backend integration pending</strong><span>PDF extraction, rate matching, reconciliation and final document rendering are the next implementation tasks.</span></div><span class="tag gold">UI starter</span></div>
+        </section>
+
+        <div class="bottom-actions"><div><strong>Railway claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small></div><div class="btn-row"><button class="btn" id="rwPreviewClaim">Preview layout</button><button class="btn" id="rwSaveDraft">Save draft</button><button class="btn primary gold" id="rwGenerateClaim" disabled title="Connect the final PDF backend first">Generate final PDF</button></div></div>
+      </section>
+
+      <section class="page" id="page-saved">
+        <div class="page-head"><div><div class="eyebrow">Local claim records</div><h1>Saved Bills</h1><p>Claims saved by the connected local storage backend will appear here.</p></div><button class="btn primary" data-jump="cghs">＋ New CGHS claim</button></div>
+        <section class="card"><div class="card-head"><div><div class="card-title">Saved claims</div><div class="card-desc">Claim drafts saved by the local data service, listed per scheme.</div></div><span class="tag" id="savedRecordsTag">0 records</span></div><div class="dup-empty" id="savedList">No saved claims yet. Use “Save draft” on a billing screen.</div></section>
+      </section>
+
+      <section class="page" id="page-settings">
+        <div class="page-head"><div><div class="eyebrow">Application setup</div><h1>Settings</h1><p>Only the settings needed for hospital bill generation.</p></div></div>
+        <div class="settings-grid">
+          <section class="card"><div class="card-head"><div><div class="card-title">Hospital profile</div><div class="card-desc">Used in the generated claim PDF.</div></div></div><div class="field" style="margin-bottom:9px"><label>Hospital name</label><input placeholder="Hospital name"></div><div class="field"><label>Hospital address</label><input placeholder="Hospital address"></div><div class="field" style="margin-top:9px"><label>Empanelment reference</label><input placeholder="Reference number"></div></section>
+          <section class="card"><div class="card-head"><div><div class="card-title">PDF print settings</div><div class="card-desc">A4 page layout and letterhead spacing.</div></div></div><div class="setting-line"><div><strong>Page size</strong><small>Final claim PDF</small></div><span class="tag">A4</span></div><div class="setting-line"><div><strong>Orientation</strong><small>Default output</small></div><span class="tag">Portrait</span></div><div class="setting-line"><div><strong>PDF renderer</strong><small>Connected in backend phase</small></div><span class="tag gold">Pending</span></div></section>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="modal" id="previewModal" role="dialog" aria-modal="true" aria-labelledby="previewHeading">
+  <div class="modal-panel"><div class="modal-head"><strong id="previewHeading">Government claim layout preview</strong><button class="btn small" id="closePreview">Close</button></div><div class="modal-body"><div class="preview-paper"><h2>GOVERNMENT HEALTH SCHEME — CLAIM BILL</h2><p id="previewScheme" style="text-align:center;font-size:10px;color:#777">CGHS claim</p><p style="text-align:center;color:#777">Preview layout only · final data will be populated by the connected backend</p><hr><div id="previewPatient">Patient: — &nbsp; IP No.: — &nbsp; Bill No.: —</div><hr><strong>Main claim body</strong><p>Scheme portal/claim-pasted data will appear here.</p><strong>Hospital bill financial summary</strong><div id="previewFinance" style="margin:7px 0 15px"></div><strong>Department annexures</strong><p>IP Pharmacy · OP Pharmacy · OT Pharmacy · Cathlab Consumables · OT Consumables · Ward Consumables</p><strong>Reconciliation</strong><p>Hospital bill total: — &nbsp; Portal claim total: —</p><p style="margin-top:25px">This is a visual preview only. It is not a generated or certified claim PDF.</p></div></div></div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const toast = (message) => {
+    const el = $('toast'); if (!el) return;
+    el.textContent = message; el.classList.add('show');
+    clearTimeout(window.__gcToastTimer); window.__gcToastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  };
+  const money = (value) => {
+    const n = Number(value); return Number.isFinite(n) ? new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n) : '—';
+  };
+  const schemes = ['cghs','railway'];
+  const pages = [...schemes,'saved','settings'];
+  const labels = {cghs:'CGHS Billing',railway:'Railway Billing',saved:'Saved Bills',settings:'Settings'};
+
+  document.querySelectorAll('[data-page]').forEach(btn => btn.addEventListener('click', () => {
+    const page = btn.dataset.page;
+    document.querySelectorAll('.nav-btn').forEach(x => x.classList.toggle('active', x === btn));
+    pages.forEach(p => { const el = $('page-'+p); if (el) el.classList.toggle('active', p === page); });
+    $('breadcrumb').textContent = labels[page] || page;
+  }));
+  document.querySelectorAll('[data-jump]').forEach(btn => btn.addEventListener('click', () => document.querySelector(`[data-page="${btn.dataset.jump}"]`)?.click()));
+
+  function scopedId(scheme, id){ return scheme === 'cghs' ? id : 'rw' + id[0].toUpperCase() + id.slice(1); }
+  function el(scheme,id){ return $(scopedId(scheme,id)); }
+  function pageEl(scheme){ return $('page-'+scheme); }
+  function parsePortalText(raw){
+    const lines=raw.replace(/\r/g,'').split('\n').map(x=>x.trim()).filter(Boolean);
+    if(!lines.length)return {rows:[],unparsed:0};
+    const split=line=>line.includes('\t')?line.split('\t'):line.split(/\s{2,}/);
+    const matrix=lines.map(split);
+    const headerIndex=matrix.findIndex(row=>row.some(c=>/description|service name|procedure|item name/i.test(c))&&row.some(c=>/amount|rate|qty|quantity/i.test(c)));
+    let rows=[]; let start=0; let cols={code:-1,description:-1,qty:-1,rate:-1,amount:-1};
+    if(headerIndex>=0){const h=matrix[headerIndex].map(x=>x.toLowerCase());cols.code=h.findIndex(x=>/code|id|sl\.?\s*no/.test(x));cols.description=h.findIndex(x=>/description|service name|procedure|item name/.test(x));cols.qty=h.findIndex(x=>/qty|quantity/.test(x));cols.rate=h.findIndex(x=>/rate|tariff/.test(x));cols.amount=h.findIndex(x=>/amount|total/.test(x));start=headerIndex+1;}
+    for(let i=start;i<matrix.length;i++){
+      const cells=matrix[i]; if(cells.length<2)continue;
+      const get=(idx,fallback='')=>idx>=0?(cells[idx]||'').trim():fallback;
+      const numeric=cells.filter(c=>/^-?[\d,]+(?:\.\d{1,2})?$/.test(c.replace(/[₹ ]/g,'')));
+      const desc=get(cols.description,cells.length>1?cells.slice(1,-2).join(' ').trim():cells[0]);
+      const amountRaw=get(cols.amount,numeric.length?numeric[numeric.length-1]:'');
+      const amount=Number(amountRaw.replace(/[₹,\s]/g,''));
+      if(!desc || !Number.isFinite(amount))continue;
+      rows.push({code:get(cols.code,cells[0]),description:desc,qty:get(cols.qty,''),rate:get(cols.rate,''),amount});
+    }
+    return {rows,unparsed:Math.max(0,lines.length-(headerIndex>=0?headerIndex+1:0)-rows.length)};
+  }
+  function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+  const wardNotes={
+    general:'<strong>General:</strong> Semi-Private base procedure rate × 1.10 (+10%). Medicines and consumables remain unchanged.',
+    semi:'<strong>Semi-Private:</strong> uploaded base procedure rate × 1.00. No adjustment to medicines or consumables.',
+    private:'<strong>Private:</strong> Semi-Private base procedure rate × 1.15 (+15%). Medicines and consumables remain unchanged.'
+  };
+  for (const scheme of schemes){
+    const pdfInput=el(scheme,'hospitalPdf');
+    const drop=el(scheme,'pdfDrop');
+    const showPdf=(file)=>{
+      if(!file)return;
+      if(file.type!=='application/pdf'&&!file.name.toLowerCase().endsWith('.pdf')){toast('Please select a PDF file.');return;}
+      el(scheme,'pdfName').textContent=file.name;
+      el(scheme,'pdfSize').textContent=(file.size/1024/1024).toFixed(2)+' MB · Selected locally';
+      el(scheme,'pdfMeta').hidden=false;el(scheme,'pdfTitle').textContent=file.name;
+      el(scheme,'pdfStatus').textContent='PDF selected';el(scheme,'pdfStatus').className='tag gold';
+      toast(`${labels[scheme]}: hospital PDF selected. Backend extraction is not connected yet.`);
+    };
+    el(scheme,'choosePdf').addEventListener('click',()=>pdfInput.click());
+    pdfInput.addEventListener('change',()=>showPdf(pdfInput.files[0]));
+    el(scheme,'removePdf').addEventListener('click',()=>{
+      pdfInput.value='';el(scheme,'pdfMeta').hidden=true;el(scheme,'pdfTitle').textContent='Choose or drop a hospital PDF';
+      el(scheme,'pdfStatus').textContent='No file selected';el(scheme,'pdfStatus').className='tag';toast('Hospital PDF removed from this UI session.');
+    });
+    ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('drag');}));
+    ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag');}));
+    drop.addEventListener('drop',e=>showPdf(e.dataTransfer.files[0]));
+
+    const rateInput=el(scheme,'rateFile');
+    el(scheme,'chooseRate').addEventListener('click',()=>rateInput.click());
+    rateInput.addEventListener('change',()=>{const f=rateInput.files[0];if(!f)return;el(scheme,'rateTitle').textContent=f.name;el(scheme,'rateSub').textContent=(f.size/1024/1024).toFixed(2)+' MB · Selected locally · Import backend pending';toast(`${labels[scheme]} semi-private rate list selected.`);});
+
+    pageEl(scheme).querySelectorAll('[data-ward]').forEach(btn=>btn.addEventListener('click',()=>{
+      pageEl(scheme).querySelectorAll('[data-ward]').forEach(x=>x.classList.toggle('active',x===btn));
+      el(scheme,'wardNote').innerHTML=wardNotes[btn.dataset.ward];
+    }));
+
+    el(scheme,'parsePaste').addEventListener('click',()=>{
+      const raw=el(scheme,'portalPaste').value;const result=parsePortalText(raw);
+      el(scheme,'portalFeedback').textContent=result.rows.length?`${result.rows.length} candidate rows detected. Review the scheme-specific parser mapping before production use. ${result.unparsed} lines were not recognized.`:'No structured rows detected. Original text is retained in this UI session; connect the scheme-specific parser.';
+      el(scheme,'portalFeedback').style.color=result.rows.length?'var(--green)':'var(--amber)';
+      el(scheme,'portalRows').innerHTML=result.rows.slice(0,60).map(r=>`<tr><td class="mono">${escapeHtml(r.code)}</td><td>${escapeHtml(r.description)}</td><td>${escapeHtml(r.qty)}</td><td>${escapeHtml(r.rate)}</td><td>${money(r.amount)}</td></tr>`).join('')||'<tr><td colspan="5" class="empty-cell">No preview rows detected</td></tr>';
+      el(scheme,'portalPreview').style.display='block';el(scheme,'portalRowCount').textContent=result.rows.length+' rows';
+      el(scheme,'portalTotal').textContent=result.rows.length?money(result.rows.reduce((a,b)=>a+b.amount,0)):'—';
+    });
+    el(scheme,'clearPaste').addEventListener('click',()=>{el(scheme,'portalPaste').value='';el(scheme,'portalPreview').style.display='none';el(scheme,'portalFeedback').textContent='No claim rows parsed yet.';el(scheme,'portalTotal').textContent='—';toast('Paste area cleared.');});
+
+    pageEl(scheme).querySelectorAll('[data-dept]').forEach(btn=>btn.addEventListener('click',()=>{
+      pageEl(scheme).querySelectorAll('[data-dept]').forEach(x=>x.classList.toggle('active',x===btn));
+      el(scheme,'deptRows').innerHTML='<tr><td class="empty-cell" colspan="8">Department extraction backend is not connected yet.</td></tr>';
+    }));
+
+    el(scheme,'saveClaimBtn').addEventListener('click',()=>window.GCS&&window.GCS.saveDraft(scheme));
+    el(scheme,'saveDraft').addEventListener('click',()=>window.GCS&&window.GCS.saveDraft(scheme));
+    el(scheme,'newClaimBtn').addEventListener('click',()=>{
+      if(!confirm(`Start a new ${scheme.toUpperCase()} claim? Unsaved UI entries will be cleared.`))return;
+      pageEl(scheme).querySelectorAll('input:not([type=file]),textarea').forEach(x=>x.value='');
+      pageEl(scheme).querySelectorAll('select').forEach(x=>x.selectedIndex=0);
+      el(scheme,'pdfMeta').hidden=true;el(scheme,'portalPreview').style.display='none';el(scheme,'portalTotal').textContent='—';
+      el(scheme,'pdfTitle').textContent='Choose or drop a hospital PDF';el(scheme,'pdfStatus').textContent='No file selected';toast('New blank claim workspace ready.');
+    });
+    el(scheme,'previewClaim').addEventListener('click',()=>{
+      const patient=el(scheme,'patientName').value||'—',ip=el(scheme,'ipNumber').value||'—',bill=el(scheme,'billNumber').value||'—';
+      $('previewHeading').textContent=labels[scheme]+' — preview layout';
+      $('previewPatient').textContent=`Patient: ${patient}   IP No.: ${ip}   Bill No.: ${bill}`;
+      $('previewScheme').textContent=scheme.toUpperCase()+' claim';
+      const footer=['Service Amount','Total Discount','After Discount','Bill of Supply','Tax Invoice','Total Payable','Authorization Amount','Deposit Cash','Deposit NonCash','To Pay Cash','To Pay NonCash','Refund','Net Payable'];
+      const ids=['serviceAmount','totalDiscount','afterDiscount','billOfSupply','taxInvoice','totalPayable','authorizationAmount','depositCash','depositNonCash','toPayCash','toPayNonCash','toBeRefunded','netPayable'];
+      $('previewFinance').innerHTML=footer.map((label,i)=>`<div style="display:flex;justify-content:space-between;border-bottom:1px solid #eee;padding:4px 0"><span>${label}</span><strong>${escapeHtml(el(scheme,ids[i]).value||'—')}</strong></div>`).join('');
+      $('previewModal').classList.add('show');
+    });
+    el(scheme,'generateClaim').addEventListener('click',()=>toast('Connect the final PDF rendering backend before enabling this action.'));
+  }
+  $('closePreview').addEventListener('click',()=>$('previewModal').classList.remove('show'));
+  $('previewModal').addEventListener('click',e=>{if(e.target===$('previewModal'))$('previewModal').classList.remove('show');});
+})();
+</script>
+<script>
+/* Phase 1 — local data service wiring: real draft saving, saved-claims list,
+   health status. No simulated successes: every outcome comes from the server. */
+(function(){
+  const $ = id => document.getElementById(id);
+  const toast = msg => { const el=$('toast'); if(!el) return; el.textContent=msg; el.classList.add('show'); clearTimeout(window.__gcsToast2); window.__gcsToast2=setTimeout(()=>el.classList.remove('show'),3200); };
+  const schemes=['cghs','railway'];
+  const map = {
+    cghs:{
+      patient:{patient_name:'patientName',age_raw:'patientAge',sex:'patientSex',uhid:'uhid',ip_number:'ipNumber',doctor:'doctor',speciality:'speciality',ward_bed:'wardBed',doa_raw:'doa',dod_raw:'dod'},
+      bill:{bill_number:'billNumber',bill_date_raw:'billDate'},
+      finance:{service_amount:'serviceAmount',total_discount:'totalDiscount',amount_after_discount:'afterDiscount',bill_of_supply:'billOfSupply',tax_invoice:'taxInvoice',total_payable:'totalPayable',authorization_amount:'authorizationAmount',deposit_cash:'depositCash',deposit_non_cash:'depositNonCash',to_pay_cash:'toPayCash',to_pay_non_cash:'toPayNonCash',refunded:'toBeRefunded',net_payable:'netPayable',amount_in_words:'amountInWords'},
+      portal:'portalPaste'
+    },
+    railway:{
+      patient:{patient_name:'rwPatientName',age_raw:'rwPatientAge',sex:'rwPatientSex',uhid:'rwUhid',ip_number:'rwIpNumber',doctor:'rwDoctor',speciality:'rwSpeciality',ward_bed:'rwWardBed',doa_raw:'rwDoa',dod_raw:'rwDod'},
+      bill:{bill_number:'rwBillNumber',bill_date_raw:'rwBillDate'},
+      finance:{service_amount:'rwServiceAmount',total_discount:'rwTotalDiscount',amount_after_discount:'rwAfterDiscount',bill_of_supply:'rwBillOfSupply',tax_invoice:'rwTaxInvoice',total_payable:'rwTotalPayable',authorization_amount:'rwAuthorizationAmount',deposit_cash:'rwDepositCash',deposit_non_cash:'rwDepositNonCash',to_pay_cash:'rwToPayCash',to_pay_non_cash:'rwToPayNonCash',refunded:'rwToBeRefunded',net_payable:'rwNetPayable',amount_in_words:'rwAmountInWords'},
+      portal:'rwPortalPaste'
+    }
+  };
+  const val = id => { const el=$(id); return el ? String(el.value||'').trim() : ''; };
+  function collect(scheme){
+    const m=map[scheme];
+    const pick = spec => { const out={}; for(const k in spec){ const v=val(spec[k]); if(v) out[k]=v; } return out; };
+    const wardBtn=document.querySelector('#page-'+scheme+' [data-ward].active');
+    const ward=wardBtn?wardBtn.getAttribute('data-ward'):'semi';
+    const patient=pick(m.patient), bill=pick(m.bill), finance=pick(m.finance);
+    const title=patient.patient_name||bill.bill_number||(scheme==='cghs'?'CGHS draft':'Railway draft');
+    return {scheme, title, ward_category:ward, patient, bill, finance, portal_raw:val(m.portal)};
+  }
+  async function saveDraft(scheme){
+    try{
+      const res=await fetch('api/claims',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect(scheme))});
+      const data=await res.json().catch(()=>({}));
+      if(!res.ok||!data.saved){ toast('Save failed: '+(data.error||('HTTP '+res.statusText))); return; }
+      toast('Draft saved locally · '+String(data.scheme).toUpperCase()+' · '+data.claim_id);
+      refreshSaved();
+    }catch(err){ toast('Save failed: '+(err&&err.message||err)); }
+  }
+  async function refreshSaved(){
+    try{
+      let all=[];
+      for(const s of schemes){
+        const r=await fetch('api/claims?scheme='+s);
+        if(!r.ok) continue;
+        const d=await r.json();
+        all=all.concat(Array.isArray(d.claims)?d.claims:[]);
+      }
+      all.sort((a,b)=>String(b.updated_at||'').localeCompare(String(a.updated_at||'')));
+      const tag=$('savedRecordsTag'); if(tag) tag.textContent=all.length+' record'+(all.length===1?'':'s');
+      const cnt=$('savedCount'); if(cnt) cnt.textContent=all.length;
+      const list=$('savedList');
+      if(list){
+        list.className='saved-list';
+        if(!all.length){
+          list.innerHTML='<div class="dup-empty">No saved claims yet. Use “Save draft” on a billing screen.</div>';
+        }else{
+          list.innerHTML=all.map(c=>{
+            const tag=c.scheme==='railway'?'<span class="tag purple">Railway</span>':'<span class="tag gold">CGHS</span>';
+            const bits=[c.patient_name,c.bill_number].filter(Boolean).join(' · ')||'(untitled draft)';
+            return '<div class="saved-row"><div><strong>'+esc(bits)+'</strong><small>'+esc(c.claim_id)+' · updated '+esc(c.updated_at||'—')+' · '+esc(c.status||'draft')+'</small></div><div>'+tag+'</div></div>';
+          }).join('');
+        }
+      }
+    }catch(e){ /* list refresh is best-effort; server health is checked separately */ }
+  }
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+  async function healthCheck(){
+    const chip=document.querySelector('.backend-chip');
+    if(!chip) return;
+    try{
+      const r=await fetch('api/health');
+      const d=await r.json();
+      chip.innerHTML = (d&&d.status==='ok') ? '<i></i>Local data service · online' : '<i></i>Local data service · degraded';
+    }catch(e){ chip.innerHTML='<i></i>Local data service · offline'; }
+  }
+  document.querySelectorAll('[data-page]').forEach(btn=>btn.addEventListener('click',()=>{ if(btn.getAttribute('data-page')==='saved') refreshSaved(); }));
+  window.GCS={saveDraft:saveDraft,refreshSaved:refreshSaved,healthCheck:healthCheck};
+  healthCheck(); refreshSaved();
+})();
+</script>
+</body>
+</html>

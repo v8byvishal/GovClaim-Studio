@@ -1,0 +1,4 @@
+# GovClaim Studio — runtime dependencies (Phase 1)
+# The server, data models and storage use the Python standard library only.
+# pdfplumber is needed for catalogue import and later PDF extraction phases.
+pdfplumber>=0.11
