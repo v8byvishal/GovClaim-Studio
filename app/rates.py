@@ -45,6 +45,10 @@ __all__ = [
     "classify_item", "classify_stats", "match_item", "match_extraction",
     "calculate_procedure_rate", "validate_rate_mappings",
     "FUZZY_THRESHOLD",
+    # Phase 6 — crosswalk workbench
+    "CROSSWALK_COLUMNS", "search_catalogue", "parse_crosswalk_csv",
+    "build_import_preview", "apply_import_rows", "export_mappings_csv",
+    "crosswalk_coverage",
 ]
 
 # ---------------------------------------------------------------------------
@@ -408,8 +412,11 @@ def match_extraction(extraction: dict, catalogue,
             nd = _norm(m.get("hospital_description") or "")
             if nd and m.get("catalogue_code"):
                 approved[nd] = m["catalogue_code"]
-            ref = m.get("item_ref") or {}
-            mapping_by_ref[(ref.get("dept_index"), ref.get("item_index"))] = m
+        ref = m.get("item_ref") or {}
+        if ref.get("dept_index") is not None and \
+                ref.get("item_index") is not None:
+            mapping_by_ref[(ref.get("dept_index"),
+                            ref.get("item_index"))] = m
 
     all_classifications = []
     items_out = []
@@ -450,16 +457,14 @@ def match_extraction(extraction: dict, catalogue,
             stored = mapping_by_ref.get(key)
             mapping = None
             if stored:
-                mapping = {
-                    "catalogue_code": stored.get("catalogue_code"),
-                    "catalogue_description": stored.get("catalogue_description"),
-                    "method_at_approval": stored.get("method"),
-                    "status": stored.get("status"),
-                    "approved_at": stored.get("approved_at"),
-                    "approved_by": stored.get("approved_by"),
-                    "history": stored.get("history") or [],
-                    "candidates": stored.get("candidates") or mrec["candidates"],
-                }
+                # Phase 6: expose the FULL stored crosswalk record (reason,
+                # version, rates snapshot, bill reference, import
+                # provenance, complete history) — Phase 5 kept a subset
+                mapping = dict(stored)
+                mapping.setdefault(
+                    "candidates", stored.get("candidates") or
+                    mrec["candidates"])
+                mapping["method_at_approval"] = stored.get("method")
                 if stored.get("status") == "approved":
                     stats["approved_mappings"] += 1
                 elif stored.get("status") == "rejected":
@@ -514,7 +519,43 @@ def match_extraction(extraction: dict, catalogue,
                 "match": mrec,
                 "mapping": mapping,
                 "calculation": calc,
+                "flags": [],
             })
+
+    # Phase 6 — crosswalk flags (deterministic, from the data itself):
+    #   multi_candidate  : more than one catalogue candidate — explicit
+    #                      review required, nothing auto-picked
+    #   match_conflict   : match tiers disagree — all candidates kept
+    #   shared_code      : >=2 hospital items carry the same approved or
+    #                      pending CGHS code — each source identity is
+    #                      preserved; the relationship needs review
+    #   stale_code       : approved code no longer among the item's
+    #                      current candidates — mapping needs re-review
+    from collections import Counter
+    code_use: Counter = Counter()
+    for it in items_out:
+        m = it.get("mapping")
+        if m and m.get("status") in ("approved", "pending") \
+                and m.get("catalogue_code"):
+            code_use[m["catalogue_code"]] += 1
+    for it in items_out:
+        flags: list = []
+        m = it.get("mapping")
+        cands = it["match"]["candidates"]
+        if it["match"]["status"] == "conflict":
+            flags.append("match_conflict")
+        elif len(cands) > 1:
+            flags.append("multi_candidate")
+        if m and m.get("status") in ("approved", "pending"):
+            code = m.get("catalogue_code")
+            if code and code_use.get(code, 0) > 1:
+                flags.append("shared_code")
+            if m.get("status") == "approved" and code and \
+                    code not in {c["code"] for c in cands}:
+                flags.append("stale_code")
+        it["flags"] = flags
+
+    coverage = crosswalk_coverage(items_out, stats["procedures"])
 
     return {
         "base_rate_column": BASE_RATE_COLUMN,
@@ -524,6 +565,7 @@ def match_extraction(extraction: dict, catalogue,
         "ward_multiplier": str(WARD_MULTIPLIERS[ward]),
         "ward_label": WARD_LABELS[ward],
         "stats": stats,
+        "coverage": coverage,
         "classification_stats": classify_stats(all_classifications),
         "items": items_out,
         "note": ("Semi-Private procedure base-rate column not confirmed — "
@@ -671,7 +713,29 @@ def validate_rate_mappings(extraction: Optional[dict], catalogue,
             code = m.get("catalogue_code")
             if not code:
                 raise ValueError("approved mapping without catalogue_code")
-            if code in {c["code"] for c in item["match"]["candidates"]}:
+            method = str(m.get("method") or "")
+            if method in ("crosswalk_manual", "crosswalk_import"):
+                # Phase 6 crosswalk approval: explicitly chosen from the
+                # full catalogue by the user — re-validated structurally
+                # (code exists, reason + approval history present), not
+                # against similarity candidates.
+                try:
+                    catalogue.get(code)
+                except KeyError:
+                    raise ValueError(
+                        f"{method}: unknown catalogue code {code}")
+                if not str(m.get("reason") or m.get("note") or "").strip():
+                    raise ValueError(
+                        f"{method}: approved mapping {code} requires a "
+                        "recorded reason")
+                hist = m.get("history") or []
+                if not any(isinstance(h, dict) and
+                           h.get("action") in ("approve", "import")
+                           for h in hist):
+                    raise ValueError(
+                        f"{method}: approved mapping {code} requires an "
+                        "approval event in its history")
+            elif code in {c["code"] for c in item["match"]["candidates"]}:
                 _require(item, code, "independent evidence")
             else:
                 # alias-tier evidence: must come from OTHER mappings, never
@@ -687,5 +751,493 @@ def validate_rate_mappings(extraction: Optional[dict], catalogue,
                         f"approved mapping {code} has no current match "
                         "evidence")
                 _require(other, code, "alias evidence from other mappings")
+        elif m.get("status") == "pending":
+            pcode = m.get("catalogue_code")
+            if pcode:
+                try:
+                    catalogue.get(pcode)
+                except KeyError:
+                    raise ValueError(
+                        f"pending mapping: unknown catalogue code {pcode}")
         out.append(dict(m))
     return out
+
+
+# ===========================================================================
+# Phase 6 — CGHS hospital-to-catalogue procedure crosswalk
+# ===========================================================================
+
+CROSSWALK_COLUMNS = [
+    "hospital_description", "hospital_code", "department", "payer_group",
+    "bill_reference", "catalogue_code", "reason",
+]
+CROSSWALK_METHODS = ("crosswalk_manual", "crosswalk_import")
+
+
+def crosswalk_coverage(items: list, total_procedures: int) -> dict:
+    """Coverage statistics over matched procedure items (never invents
+    approvals — counts only what the data contains)."""
+    approved = rejected = pending = unmapped = conflicting = 0
+    for it in items:
+        m = it.get("mapping")
+        st = (m or {}).get("status")
+        if st == "approved":
+            approved += 1
+        elif st == "rejected":
+            rejected += 1
+        elif st == "pending":
+            pending += 1
+        if not m and it["match"]["status"] == "unmatched":
+            unmapped += 1
+        if any(f in ("shared_code", "stale_code") for f in
+               it.get("flags") or []):
+            conflicting += 1
+    return {
+        "total_procedures": total_procedures,
+        "approved": approved,
+        "rejected": rejected,
+        "pending_import": pending,
+        "pending_review": total_procedures - approved - rejected,
+        "unmapped": unmapped,
+        "conflicting": conflicting,
+    }
+
+
+def search_catalogue(catalogue, query: str = "", speciality: str = None,
+                     limit: int = 25) -> dict:
+    """Deterministic catalogue search for the crosswalk workbench.
+
+    Matches CGHS code (exact/prefix/substring), then description
+    (prefix/substring/normalized), then speciality. Empty query browses
+    in sr order. Never mutates anything; returns all three rate columns
+    per record.
+    """
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 25
+    limit = max(1, min(limit, 100))
+    q = (query or "").strip().casefold()
+    nq = _norm(query or "")
+    specialities = sorted({r.speciality for r in catalogue})
+    scored = []
+    for r in catalogue:
+        if speciality and r.speciality != speciality:
+            continue
+        score = 9
+        if q:
+            code = r.code.casefold()
+            desc = r.description.casefold()
+            if code == q:
+                score = 0
+            elif code.startswith(q):
+                score = 1
+            elif q in code:
+                score = 2
+            elif desc.startswith(q):
+                score = 3
+            elif q in desc:
+                score = 4
+            elif nq and nq in _norm(r.description):
+                score = 5
+            elif q in (r.speciality or "").casefold():
+                score = 6
+            else:
+                continue
+        scored.append((score, r.sr, r))
+    scored.sort(key=lambda t: (t[0], t[1]))
+    return {
+        "query": query or "",
+        "speciality": speciality or "",
+        "total": len(scored),
+        "records": [_cand(r) for _, _, r in scored[:limit]],
+        "specialities": specialities,
+        "rate_columns": list(RATE_COLUMNS),
+    }
+
+
+def parse_crosswalk_csv(text: str) -> list:
+    """Parse the documented crosswalk CSV template.
+
+    Required columns: hospital_description, catalogue_code. Optional:
+    hospital_code, department, payer_group, bill_reference, reason.
+    Raises ValueError on empty/invalid files — never partially accepts a
+    malformed header.
+    """
+    import csv
+    import io
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("CSV text is empty")
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise ValueError("CSV has no header row")
+    fields = [str(f or "").strip() for f in reader.fieldnames]
+    for req in ("hospital_description", "catalogue_code"):
+        if req not in fields:
+            raise ValueError(f"CSV missing required column: {req}")
+    unknown = [f for f in fields if f and f not in CROSSWALK_COLUMNS]
+    rows = []
+    for i, raw in enumerate(reader, start=2):   # header is line 1
+        rec = {}
+        for k, v in (raw or {}).items():
+            if k is None:
+                continue
+            rec[str(k).strip()] = str(v).strip() if v is not None else ""
+        rows.append({
+            "row_no": i,
+            **{c: rec.get(c, "") for c in CROSSWALK_COLUMNS},
+            "unknown_columns": unknown,
+        })
+    if not rows:
+        raise ValueError("CSV contains no data rows")
+    return rows
+
+
+def _procedure_rows(extraction: dict) -> list:
+    out = []
+    for di, dept in enumerate(extraction.get("departments") or []):
+        for ii, item in enumerate(dept.get("items") or []):
+            cls = classify_item(item)
+            if cls["category"] != "Procedure":
+                continue
+            out.append({
+                "ref": {"dept_index": di, "item_index": ii,
+                        "department": cls["department"],
+                        "section": cls["payer_group"],
+                        "sl_no": item.get("sl_no") or "",
+                        "source_page": item.get("source_page")},
+                "description": item.get("description_raw") or "",
+                "normalized": _norm(item.get("description_raw") or ""),
+                "hospital_code": str(item.get("service_code") or "").strip(),
+                "department": cls["department"],
+                "payer_group": cls["payer_group"],
+            })
+    return out
+
+
+def build_import_preview(rows: list, extraction: dict, catalogue,
+                         existing_mappings: list, source: str = "",
+                         now: str = "") -> dict:
+    """Validate crosswalk CSV rows — PREVIEW only, nothing is stored.
+
+    Rules (Phase 6 §4/§5):
+      * hospital item resolved by normalized description, disambiguated
+        by hospital_code / department; unresolved or ambiguous rows are
+        reported, never guessed;
+      * catalogue codes validated against the real 1,998-record store;
+      * duplicate rows (same item, same code) are skipped;
+      * conflicting rows (same item, different codes; existing approved
+        or rejected mapping) are flagged — an approved crosswalk is
+        never silently overwritten;
+      * imported rows become status ``pending`` — an import never
+        approves anything by itself;
+      * multiple items sharing one CGHS code get a relationship-review
+        warning while each source identity is preserved.
+    """
+    proc_rows = _procedure_rows(extraction)
+    by_norm: dict = {}
+    for p in proc_rows:
+        by_norm.setdefault(p["normalized"], []).append(p)
+    by_item_code: dict = {}
+    for p in proc_rows:
+        if p["hospital_code"]:
+            by_item_code.setdefault(p["hospital_code"], []).append(p)
+
+    existing_by_ref = {}
+    for m in existing_mappings:
+        if not isinstance(m, dict):
+            continue
+        ref = m.get("item_ref") or {}
+        if ref.get("dept_index") is not None:
+            existing_by_ref[(ref.get("dept_index"),
+                             ref.get("item_index"))] = m
+
+    seen_refs: dict = {}          # resolved ref -> (row_no, code)
+    code_owners: dict = {}        # catalogue code -> [ref, ...] in batch
+    preview_rows = []
+    summary = {"total": 0, "ok": 0, "invalid": 0, "conflict": 0,
+               "duplicate": 0, "will_create": 0, "will_update": 0,
+               "will_skip": 0}
+
+    for row in rows:
+        summary["total"] += 1
+        issues = []
+        status, action = "ok", "will_create"
+        resolved, record = None, None
+
+        # --- resolve the hospital procedure row -------------------------
+        desc = row.get("hospital_description", "")
+        hcode = row.get("hospital_code", "")
+        dept_filter = row.get("department", "")
+        matches = list(by_norm.get(_norm(desc), []))
+        if not matches and hcode:
+            matches = [p for p in by_item_code.get(hcode, [])
+                       if _norm(p["description"]) == _norm(desc) or not desc]
+            if matches:
+                issues.append("resolved by hospital code "
+                              f"{hcode} (description not exact)")
+        if dept_filter:
+            filtered = [p for p in matches
+                        if p["department"].casefold() ==
+                        dept_filter.casefold()]
+            if filtered:
+                matches = filtered
+            elif matches:
+                issues.append(f"department filter '{dept_filter}' did not "
+                              "match; ignored")
+        if not matches:
+            status, action = "invalid", "will_skip"
+            issues.append("unknown hospital procedure — not found among "
+                          "this claim's procedure rows; remains unmapped")
+        elif len(matches) > 1:
+            status, action = "conflict", "will_skip"
+            issues.append(
+                f"ambiguous hospital item ({len(matches)} rows share this "
+                "description) — disambiguate with hospital_code/department")
+        else:
+            resolved = matches[0]
+
+        # --- validate the catalogue code --------------------------------
+        code = row.get("catalogue_code", "")
+        if not code:
+            status, action = "invalid", "will_skip"
+            issues.append("catalogue_code is required")
+        else:
+            try:
+                record = catalogue.get(code)
+            except KeyError:
+                status, action = "invalid", "will_skip"
+                issues.append(f"invalid CGHS code '{code}' — not in the "
+                              "1,998-record catalogue")
+
+        # --- duplicates / conflicts -------------------------------------
+        if resolved is not None and record is not None:
+            ref_key = (resolved["ref"]["dept_index"],
+                       resolved["ref"]["item_index"])
+            existing = existing_by_ref.get(ref_key)
+
+            if ref_key in seen_refs:
+                prev_row, prev_code = seen_refs[ref_key]
+                if prev_code == record.code:
+                    status, action = "duplicate", "will_skip"
+                    issues.append(
+                        f"duplicate of row {prev_row} (same item, same "
+                        "code) — skipped")
+                else:
+                    status, action = "conflict", "will_skip"
+                    issues.append(
+                        f"conflicting duplicate: row {prev_row} maps this "
+                        f"item to {prev_code}, this row to {record.code} "
+                        "— both preserved for review, nothing applied")
+            elif existing is not None:
+                est = existing.get("status")
+                ecode = existing.get("catalogue_code")
+                if est == "approved":
+                    status, action = "conflict", "will_skip"
+                    issues.append(
+                        f"item already has an APPROVED crosswalk "
+                        f"({ecode}) — never overwritten by import; revise "
+                        "explicitly in the workbench")
+                elif est == "rejected":
+                    status, action = "conflict", "will_skip"
+                    issues.append(
+                        "item has a REJECTED mapping — import cannot "
+                        "reverse an explicit rejection; review required")
+                elif est == "pending" and ecode == record.code:
+                    status, action = "duplicate", "will_skip"
+                    issues.append(
+                        "identical pending mapping already exists — "
+                        "skipped")
+                elif est == "pending":
+                    status, action = "ok", "will_update"
+                    issues.append(
+                        f"pending mapping {ecode} will be revised to "
+                        f"{record.code} (still pending, never auto-"
+                        "approved)")
+            else:
+                action = "will_create"
+
+            # first row to claim this item wins — later rows for the same
+            # item are compared against it (duplicate vs conflict)
+            if ref_key not in seen_refs and \
+                    action in ("will_create", "will_update"):
+                seen_refs[ref_key] = (row.get("row_no"), record.code)
+
+            # shared-code relationship review (warning only)
+            if status in ("ok",):
+                owners = code_owners.setdefault(record.code, [])
+                if resolved["ref"] not in owners:
+                    owners.append(resolved["ref"])
+                if len(owners) > 1:
+                    issues.append(
+                        f"relationship review: {len(owners)} hospital "
+                        f"items in this import map to {record.code} — "
+                        "each source identity preserved; review before "
+                        "approval")
+
+        summary[status] = summary.get(status, 0) + 1
+        if action in summary:
+            summary[action] = summary.get(action, 0) + 1
+        preview_rows.append({
+            "row_no": row.get("row_no"),
+            "hospital_description": desc,
+            "hospital_code": hcode,
+            "department": row.get("department", ""),
+            "payer_group": row.get("payer_group", ""),
+            "bill_reference": row.get("bill_reference", ""),
+            "reason": row.get("reason", ""),
+            "resolved": ({"ref": resolved["ref"],
+                          "department": resolved["department"],
+                          "payer_group": resolved["payer_group"],
+                          "hospital_code": resolved["hospital_code"],
+                          "description": resolved["description"]}
+                         if resolved else None),
+            "catalogue": ({"code": record.code,
+                           "description": record.description,
+                           "speciality": record.speciality,
+                           "rates": _rates_of(record),
+                           "source_file": record.source_file,
+                           "source_page": record.source_page}
+                          if record else None),
+            "status": status,
+            "action": action,
+            "issues": issues,
+        })
+
+    return {
+        "source": source,
+        "at": now,
+        "rows": preview_rows,
+        "summary": summary,
+        "applied_would_be": summary["will_create"] + summary["will_update"],
+    }
+
+
+def apply_import_rows(preview: dict, mappings: list, *, source: str,
+                      now: str, new_id=None) -> dict:
+    """Apply a validated preview to the claim's mapping list.
+
+    Only rows with action ``will_create`` / ``will_update`` are written,
+    always as status ``pending`` (an import never approves). Every
+    applied entry carries import provenance (source + date + CSV row)
+    and a history event. Returns {"applied": n, "skipped": n}.
+    """
+    import uuid
+    id_factory = new_id or (lambda: f"m-{uuid.uuid4().hex[:8]}")
+    applied = skipped = 0
+    for row in preview.get("rows", []):
+        if row.get("action") not in ("will_create", "will_update"):
+            skipped += 1
+            continue
+        resolved, record = row.get("resolved"), row.get("catalogue")
+        if not resolved or not record:
+            skipped += 1
+            continue
+        ref_key = (resolved["ref"]["dept_index"],
+                   resolved["ref"]["item_index"])
+        provenance = {"source": source, "at": now,
+                      "csv_row": row.get("row_no")}
+        event = {"action": "import", "at": now, "by": "user",
+                 "source": source, "csv_row": row.get("row_no"),
+                 "note": row.get("reason", "")}
+        existing = next(
+            (m for m in mappings if isinstance(m, dict)
+             and (m.get("item_ref") or {}).get("dept_index") == ref_key[0]
+             and (m.get("item_ref") or {}).get("item_index") == ref_key[1]),
+            None)
+        if existing is None:
+            entry = {
+                "mapping_id": id_factory(),
+                "item_ref": dict(resolved["ref"]),
+                "hospital_description": resolved["description"],
+                "hospital_code": resolved.get("hospital_code", ""),
+                "department": resolved.get("department", ""),
+                "payer_group": resolved.get("payer_group", ""),
+                "bill_reference": row.get("bill_reference", ""),
+                "normalized_description": _norm(resolved["description"]),
+                "catalogue_code": record["code"],
+                "catalogue_description": record["description"],
+                "catalogue_rates": dict(record["rates"]),
+                "catalogue_speciality": record.get("speciality", ""),
+                "method": "crosswalk_import",
+                "evidence": {"via": "csv_import", **provenance},
+                "reason": row.get("reason", ""),
+                "note": row.get("reason", ""),
+                "status": "pending",
+                "approved_at": None,
+                "decided_at": None,
+                "approved_by": None,
+                "version": 1,
+                "candidates": [],
+                "import": provenance,
+                "history": [event],
+            }
+            mappings.append(entry)
+            applied += 1
+        else:
+            existing["catalogue_code"] = record["code"]
+            existing["catalogue_description"] = record["description"]
+            existing["catalogue_rates"] = dict(record["rates"])
+            existing["catalogue_speciality"] = record.get("speciality", "")
+            existing["method"] = "crosswalk_import"
+            existing["evidence"] = {"via": "csv_import", **provenance}
+            existing["reason"] = row.get("reason", "") or \
+                existing.get("reason", "")
+            existing["note"] = existing.get("note", "")
+            existing["status"] = "pending"
+            existing["approved_at"] = None
+            existing["decided_at"] = None
+            existing["version"] = int(existing.get("version") or 1) + 1
+            existing["import"] = provenance
+            existing.setdefault("history", []).append(event)
+            applied += 1
+    return {"applied": applied, "skipped": skipped}
+
+
+def export_mappings_csv(mappings: list, status_filter: str = "approved"
+                        ) -> tuple:
+    """Export mappings as CSV for backup/review. Default exports only
+    APPROVED crosswalks (the production-relevant set). Returns
+    (csv_text, row_count)."""
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([
+        "mapping_id", "hospital_description", "hospital_code",
+        "department", "payer_group", "bill_reference",
+        "catalogue_code", "catalogue_description",
+        "rate_non_nabh", "rate_nabh", "rate_super_speciality",
+        "speciality", "method", "status", "version", "reason",
+        "decided_at", "history_events",
+    ])
+    n = 0
+    for m in mappings:
+        if not isinstance(m, dict):
+            continue
+        if status_filter == "approved" and m.get("status") != "approved":
+            continue
+        rates = m.get("catalogue_rates") or {}
+        ref = m.get("item_ref") or {}
+        w.writerow([
+            m.get("mapping_id", ""),
+            m.get("hospital_description", ""),
+            m.get("hospital_code", ""),
+            m.get("department") or ref.get("department", ""),
+            m.get("payer_group") or ref.get("section", ""),
+            m.get("bill_reference", ""),
+            m.get("catalogue_code") or "",
+            m.get("catalogue_description") or "",
+            rates.get("rate_non_nabh", ""),
+            rates.get("rate_nabh", ""),
+            rates.get("rate_super_speciality", ""),
+            m.get("catalogue_speciality", ""),
+            m.get("method", ""),
+            m.get("status", ""),
+            m.get("version", ""),
+            m.get("reason") or m.get("note") or "",
+            m.get("decided_at") or m.get("approved_at") or "",
+            len(m.get("history") or []),
+        ])
+        n += 1
+    return buf.getvalue(), n

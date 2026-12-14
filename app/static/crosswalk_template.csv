@@ -1,0 +1,2 @@
+hospital_description,hospital_code,department,payer_group,bill_reference,catalogue_code,reason
+"EXAMPLE — replace this whole row with your reviewed mapping",000000,Example Department,payer,BILL_X,XXXXX,"why this hospital procedure equals this catalogue entry (required at approval)"

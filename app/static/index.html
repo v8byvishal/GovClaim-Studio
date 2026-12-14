@@ -217,6 +217,36 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <div class="dup-empty" style="margin-top:10px" id="rateEmpty">Extract a hospital PDF to analyze rate matching.</div>
         </section>
 
+        <section class="card" style="margin-top:14px" id="crosswalkCard">
+          <div class="card-head"><div><div class="eyebrow">Crosswalk workbench</div><div class="card-title">CGHS Procedure Crosswalk</div><div class="card-desc">Map hospital procedures to catalogue entries by hand: search both sides, compare, then approve with a recorded reason. Similarity results are suggestions only — nothing is auto-accepted. CSV imports stay <b>pending</b> until explicitly approved. Amounts and rates are never used as identity evidence, and each decision keeps a versioned audit history.</div></div><span class="tag gold" id="xwStatusTag">No analysis</span></div>
+          <div class="dup-toolbar" style="margin-top:10px">
+            <span class="tag" id="xwCovTag">—</span>
+            <button class="btn small" id="xwImportToggle">Import CSV</button>
+            <button class="btn small" id="xwExportBtn">Export approved CSV</button>
+            <a class="helper" href="static/crosswalk_template.csv" download="crosswalk_template.csv" style="text-decoration:underline">Download CSV template</a>
+            <span class="helper">Explicit approval required for every mapping · Semi-Private base-rate column unconfirmed — production calculation disabled</span>
+          </div>
+          <div class="xw-import" id="xwImportPanel" style="display:none">
+            <div class="xw-import-grid">
+              <div><label class="field-label">Import source</label><input id="xwCsvSource" placeholder="e.g. billing_review_2026-12.csv" style="width:100%"></div>
+              <div><label class="field-label">CSV rows (template columns)</label><textarea id="xwCsvText" rows="5" placeholder="hospital_description,hospital_code,department,payer_group,bill_reference,catalogue_code,reason&#10;…"></textarea></div>
+            </div>
+            <div class="dup-toolbar" style="margin-top:8px">
+              <button class="btn small" id="xwPreviewBtn">Preview (nothing saved)</button>
+              <button class="btn small primary gold" id="xwCommitBtn" disabled>Commit import — pending only</button>
+              <span class="helper" id="xwImportHint">Preview first. Commit stores valid rows as <b>pending</b> — an import never approves a mapping.</span>
+            </div>
+            <div class="table-wrap" id="xwPreviewWrap" style="display:none;margin-top:8px"><table><thead><tr><th>Row</th><th>Hospital item</th><th>Catalogue</th><th>Status</th><th>Action</th><th>Issues</th></tr></thead><tbody id="xwPreviewRows"></tbody></table></div>
+          </div>
+          <div class="xw-layout">
+            <div class="xw-pane">
+              <div class="xw-pane-head"><strong>Hospital procedures</strong><input id="xwHospSearch" placeholder="Filter description / tariff code" style="flex:1"></div>
+              <div class="xw-list" id="xwHospList"><div class="dup-empty">Analyze rates first — procedures appear here after extraction.</div></div>
+            </div>
+            <div class="xw-pane xw-detail" id="xwDetail"><div class="dup-empty">Select a hospital procedure on the left to compare it with catalogue entries.</div></div>
+          </div>
+        </section>
+
         <section class="card" style="margin-top:14px">
           <div class="card-head"><div><div class="eyebrow">Draft review</div><div class="card-title">Combined claim draft review</div><div class="card-desc">Patient &amp; admission · hospital bill financial summary · CGHS portal claim information · department items · unresolved discrepancies. Sources stay separate and labelled — nothing is silently replaced.</div></div><span class="tag purple" id="revStatus">Empty draft</span></div>
           <div class="rev-grid">
@@ -585,6 +615,34 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
 .rate-calc.pending{color:#8a5b00}
 .rate-calc.na{color:var(--muted)}
 .rate-approve-btn{width:100%}
+/* Phase 6 — crosswalk workbench */
+.xw-layout{display:grid;grid-template-columns:minmax(250px,1fr) 2.1fr;gap:10px;margin-top:10px}
+.xw-pane{border:1px solid var(--line);border-radius:11px;padding:8px;background:#fff;min-width:0}
+.xw-pane-head{display:flex;align-items:center;gap:7px;justify-content:space-between;font-size:10px;margin-bottom:6px}
+.xw-pane-head input{flex:1;font:9px var(--mono);padding:4px 6px;border:1px solid var(--line);border-radius:7px}
+.xw-list{max-height:360px;overflow:auto;display:flex;flex-direction:column;gap:4px}
+.xw-item{border:1px solid #e7ebef;border-radius:9px;padding:6px 7px;cursor:pointer;font-size:9px}
+.xw-item:hover{border-color:#d8dee4;background:#fbfcfd}
+.xw-item.active{border-color:#e8c877;background:#fffaf3;box-shadow:0 0 0 1px #e8c87755}
+.xw-item .xw-desc{display:block;color:var(--ink);font-weight:600;line-height:1.4}
+.xw-item .xw-sub{display:block;color:var(--muted);font:8.5px/1.5 var(--mono);margin-top:2px}
+.xw-detail{max-height:520px;overflow:auto}
+.xw-sec{border-top:1px dashed var(--line);padding-top:7px;margin-top:7px}
+.xw-sec:first-child{border-top:0;padding-top:0;margin-top:0}
+.xw-sec h4{font-size:9.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:5px}
+.xw-kv{font:9px/1.7 var(--mono);color:var(--ink)}
+.xw-kv span{color:var(--muted)}
+.xw-cat-table{font-size:8.5px}
+.xw-cat-table td{padding:3px 5px;cursor:pointer}
+.xw-cat-table tr.sel td{background:#fff6e0;outline:1px solid #e8c877}
+.xw-reason{width:100%;font:9px var(--mono);padding:5px 6px;border:1px solid var(--line);border-radius:7px;margin-top:5px;resize:vertical}
+.xw-actions{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap;align-items:center}
+.xw-hist{font:8.5px/1.6 var(--mono);color:var(--muted);margin-top:5px;white-space:pre-wrap}
+.xw-suggest{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.xw-import-grid{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:8px}
+.field-label{display:block;font-size:9px;color:var(--muted);margin-bottom:3px}
+.xw-pane select,.xw-actions select{font:9px var(--mono);padding:4px 5px;border:1px solid var(--line);border-radius:7px;background:#fff}
+@media(max-width:760px){.xw-layout,.xw-import-grid{grid-template-columns:1fr}}
 </style>
 <script>
 /* Phase 2 — hospital PDF extraction wiring: real POST /api/extract calls,
@@ -1120,10 +1178,15 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       // 6) Phase 5 manual rate mappings restored with the draft
       rateState.claimId = claimId;
       rateState.mappings = c.rate_mappings||[];
+      // 7) Phase 6 crosswalk import audit restored with the draft
+      xwState.imports = c.crosswalk_imports||[];
+      xwState.selectedKey = null;
+      xwState.selectedCode = null;
       renderPortalCGHS();
       renderDraftReview();
       renderDuplicates();
       renderRates();
+      renderXw();
       /* switch to the CGHS page (same logic as the Phase 1 nav handler) */
       document.querySelectorAll('.nav-btn').forEach(x=>
         x.classList.toggle('active', x.getAttribute('data-page')==='cghs'));
@@ -1313,6 +1376,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       if(!r.ok){ toast('Rate analysis failed: '+(d.error||('HTTP '+r.status))); return; }
       rateState.analysis = d;
       renderRates();
+      renderXw();
     }catch(e){ toast('Rate analysis failed: '+(e&&e.message||e)); }
   }
 
@@ -1340,7 +1404,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     const s=a.stats||{};
     if(stats) stats.textContent =
       (s.procedures||0)+' procedures · '+(s.candidate_similarity||0)+' fuzzy candidates · '+
-      (s.unmatched||0)+' unmatched · '+(s.approved_mappings||0)+' approved mapping(s)';
+      (s.unmatched||0)+' unmatched · '+(s.approved_mappings||0)+' approved mapping(s)'+
+      (a.coverage?(' · '+(a.coverage.unmapped||0)+' unmapped · '+(a.coverage.conflicting||0)+' conflicting'):'');
     const items=a.items||[];
     if(empty) empty.style.display = items.length?'none':'block';
     if(empty && !items.length) empty.textContent='No procedure-classified rows found in this extraction.';
@@ -1383,8 +1448,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       const warns=(m.warnings||[]).map(w=>'<div class="rate-tag warn">'+esc(w)+'</div>').join('')||'<span class="rate-tag">—</span>';
       // mapping state
       let mapCell = mp
-        ? '<span class="rate-tag '+(mp.status==='approved'?'ok':'bad')+'">'+esc(mp.status)+'</span>'+
-          '<span class="rate-desc">via '+esc(mp.method_at_approval||mp.method||'')+' · '+(mp.history||[]).length+' event(s)</span>'
+        ? '<span class="rate-tag '+(mp.status==='approved'?'ok':mp.status==='pending'?'warn':'bad')+'">'+esc(mp.status)+(mp.catalogue_code?' '+esc(mp.catalogue_code):'')+'</span>'+
+          '<span class="rate-desc">via '+esc(mp.method_at_approval||mp.method||'')+' · v'+esc(mp.version||1)+' · '+(mp.history||[]).length+' event(s)</span>'
         : '<span class="rate-tag warn">pending review</span>';
       // actions
       const canAct=!!rateState.claimId;
@@ -1399,6 +1464,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         actions += '<button class="btn small rate-approve-btn" data-rate-action="approve" data-i="'+i+'"'+dis+'>Approve mapping</button>';
       }
       actions += '<button class="btn small soft rate-approve-btn" data-rate-action="reject" data-i="'+i+'"'+dis+'>Reject</button>';
+      actions += '<button class="btn small rate-approve-btn" data-rate-action="crosswalk" data-i="'+i+'">Open crosswalk</button>';
       actions += '</div>';
       // calculation preview
       let calcCell='<div class="rate-calc na">'+esc(RATE_STATUS_TEXT[calc.status]||calc.status)+'</div>';
@@ -1452,6 +1518,295 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     }catch(e){ toast('Rate action failed: '+(e&&e.message||e)); }
   }
 
+  /* ---- Phase 6: CGHS Procedure Crosswalk workbench ---- */
+  const xwState = {selectedKey:null, selectedCode:null, reason:'',
+                   catQuery:'', catSpec:'', catResults:null,
+                   preview:null, imports:[]};
+  const xwKey = ref => ref.dept_index+'_'+ref.item_index;
+
+  function xwCoverageLine(){
+    const a=rateState.analysis; if(!a) return 'No analysis';
+    const c=a.coverage||{};
+    return (c.total_procedures||0)+' procedures · '+(c.approved||0)+' approved · '+
+      (c.unmapped||0)+' unmapped · '+(c.rejected||0)+' rejected · '+
+      (c.conflicting||0)+' conflicting · '+(c.pending_review||0)+' pending review';
+  }
+
+  function renderXw(){
+    const tag=$('xwStatusTag'), cov=$('xwCovTag');
+    const a=rateState.analysis;
+    if(!a){
+      if(tag) tag.textContent='No analysis';
+      if(cov) cov.textContent='—';
+      const list=$('xwHospList');
+      if(list) list.innerHTML='<div class="dup-empty">Analyze rates first — procedures appear here after extraction.</div>';
+      const det=$('xwDetail');
+      if(det) det.innerHTML='<div class="dup-empty">Select a hospital procedure on the left to compare it with catalogue entries.</div>';
+      return;
+    }
+    if(tag) tag.textContent=a.production_enabled?'Base rate confirmed':'Production calc disabled';
+    if(cov) cov.textContent=xwCoverageLine();
+    renderXwList();
+    renderXwDetail();
+  }
+
+  function xwFindItem(key){
+    const a=rateState.analysis; if(!a) return null;
+    return (a.items||[]).find(it=>xwKey(it.ref)===key)||null;
+  }
+
+  function xwStatusTags(it){
+    const mp=it.mapping;
+    let t;
+    if(mp && mp.status==='approved') t='<span class="rate-tag ok">approved '+esc(mp.catalogue_code||'')+'</span>';
+    else if(mp && mp.status==='pending') t='<span class="rate-tag warn">pending '+(mp.catalogue_code?esc(mp.catalogue_code):'')+' — needs approval</span>';
+    else if(mp && mp.status==='rejected') t='<span class="rate-tag bad">rejected</span>';
+    else t = it.match.status==='unmatched' ? '<span class="rate-tag warn">unmapped</span>'
+ : '<span class="rate-tag cand">awaiting review</span>';
+    t += (it.flags||[]).map(f=>'<span class="rate-tag bad">'+esc(String(f).replace(/_/g,' '))+'</span>').join('');
+    return t;
+  }
+
+  function renderXwList(){
+    const list=$('xwHospList'); if(!list) return;
+    const a=rateState.analysis;
+    const q=(($('xwHospSearch')||{}).value||'').toLowerCase();
+    const items=(a.items||[]).filter(it=>{
+      if(!q) return true;
+      const h=it.hospital;
+      return (h.description_raw||'').toLowerCase().indexOf(q)>=0 ||
+             (h.service_code||'').toLowerCase().indexOf(q)>=0;
+    });
+    if(!items.length){ list.innerHTML='<div class="dup-empty">No procedure rows match the filter.</div>'; return; }
+    list.innerHTML=items.map(it=>{
+      const k=xwKey(it.ref);
+      return '<div class="xw-item'+(xwState.selectedKey===k?' active':'')+'" data-xw-key="'+k+'">'+
+        '<span class="xw-desc">'+esc(it.hospital.description_raw||it.hospital.item_name||'(no description)')+'</span>'+
+        '<span class="xw-sub">'+esc(it.ref.department||'')+' · tariff '+esc(it.hospital.service_code||'—')+' · '+xwStatusTags(it)+'</span></div>';
+    }).join('');
+  }
+
+  async function xwSearchCatalogue(){
+    const qEl=$('xwCatSearch'), specEl=$('xwCatSpec');
+    xwState.catQuery=qEl?qEl.value:'';
+    xwState.catSpec=specEl?specEl.value:'';
+    try{
+      const r=await fetch('api/crosswalk/search',{method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({query:xwState.catQuery, speciality:xwState.catSpec||undefined, limit:25})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){ toast('Catalogue search failed: '+(d.error||r.status)); return; }
+      xwState.catResults=d;
+      renderXwDetail();
+    }catch(e){ toast('Catalogue search failed: '+(e&&e.message||e)); }
+  }
+
+  function xwRatesHtml(rates, label, cls){
+    if(!rates) return '';
+    return '<span class="rate-tag '+cls+'">'+label+'</span>'+
+      '<div class="rate-rates">Non-NABH <b>₹'+esc(rates.rate_non_nabh)+'</b> · NABH <b>₹'+esc(rates.rate_nabh)+
+      '</b> · Super-Sp. <b>₹'+esc(rates.rate_super_speciality)+'</b></div>';
+  }
+
+  function renderXwDetail(){
+    const el=$('xwDetail'); if(!el) return;
+    const it=xwState.selectedKey?xwFindItem(xwState.selectedKey):null;
+    if(!it){ el.innerHTML='<div class="dup-empty">Select a hospital procedure on the left to compare it with catalogue entries.</div>'; return; }
+    const h=it.hospital, m=it.match, mp=it.mapping;
+    const canAct=!!rateState.claimId;
+
+    /* current mapping (approved vs pending vs rejected — never blurred) */
+    let mpHtml='<div class="xw-kv"><span>Current mapping:</span> none — match status '+esc(m.status)+'</div>';
+    if(mp){
+      mpHtml='<div class="xw-kv"><span>Status:</span> '+esc(mp.status)+
+        ' · <span>code:</span> '+esc(mp.catalogue_code||'—')+
+        ' · <span>version:</span> v'+esc(mp.version||1)+
+        ' · <span>method:</span> '+esc(mp.method||'')+
+        (mp.mapping_id?' · <span>id:</span> '+esc(mp.mapping_id):'')+'</div>'+
+        '<div class="xw-kv"><span>Catalogue description:</span> '+esc(mp.catalogue_description||'—')+'</div>'+
+        (mp.catalogue_rates?('<div class="xw-kv"><span>Catalogue rates:</span> Non-NABH ₹'+esc(mp.catalogue_rates.rate_non_nabh)+
+          ' · NABH ₹'+esc(mp.catalogue_rates.rate_nabh)+' · Super-Sp. ₹'+esc(mp.catalogue_rates.rate_super_speciality)+'</div>'):'')+
+        '<div class="xw-kv"><span>Reason:</span> '+esc(mp.reason||mp.note||'—')+'</div>'+
+        (mp.bill_reference&&mp.bill_reference.source_file?'<div class="xw-kv"><span>Bill:</span> '+esc(mp.bill_reference.source_file)+'</div>':'')+
+        '<div class="xw-hist">'+(mp.history||[]).map(hh=>
+          esc(hh.action)+(hh.previous_code?(' ('+esc(hh.previous_code)+' → '+esc(mp.catalogue_code||'')+')'):'')+
+          ' @ '+esc(hh.at||'')+(hh.via?(' via '+esc(hh.via)):'')+(hh.source?(' src '+esc(hh.source)+'#'+esc(hh.csv_row||'')):'')+
+          (hh.note?(' — '+esc(hh.note)):'')).join('\n')+'</div>';
+    }
+
+    /* similarity suggestions — labels make clear they are NOT approved */
+    const cands=m.candidates||[];
+    const sug=cands.length
+      ? cands.map(c=>'<span class="rate-tag cand" data-xw-code="'+esc(c.code)+'" style="cursor:pointer" title="Suggestion only — click to preselect '+esc(c.description)+'">'+esc(c.code)+(c.similarity?(' · '+Math.round(c.similarity*100)+'%'):'')+' — suggestion</span>').join('')
+      : '<span class="rate-tag warn">no similarity suggestions</span>';
+
+    /* catalogue search + results */
+    const specs=(xwState.catResults&&xwState.catResults.specialities)||[];
+    const specSel='<select id="xwCatSpec"><option value="">All specialities</option>'+
+      specs.map(s=>'<option'+(xwState.catSpec===s?' selected':'')+'>'+esc(s)+'</option>').join('')+'</select>';
+    let catRows='';
+    if(xwState.catResults){
+      catRows=(xwState.catResults.records||[]).map(r=>{
+        const sel=xwState.selectedCode===r.code?' class="sel"':'';
+        return '<tr'+sel+' data-xw-code="'+esc(r.code)+'">'+
+          '<td><b>'+esc(r.code)+'</b></td><td>'+esc(r.description)+'</td>'+
+          '<td>'+esc(r.speciality)+'</td>'+
+          '<td class="rate-rates">₹'+esc(r.rates.rate_non_nabh)+' / ₹'+esc(r.rates.rate_nabh)+' / ₹'+esc(r.rates.rate_super_speciality)+'</td></tr>';
+      }).join('');
+      if(!catRows) catRows='<tr><td colspan="4" class="empty-cell">No catalogue records match.</td></tr>';
+    } else {
+      catRows='<tr><td colspan="4" class="empty-cell">Search the 1,998 catalogue records by code, description or speciality.</td></tr>';
+    }
+    /* selected catalogue entry */
+    let selHtml='<div class="xw-kv"><span>No catalogue entry selected.</span> Pick a search result (or a suggestion chip) to compare.</div>';
+    if(xwState.selectedCode && xwState.catResults){
+      const rec=(xwState.catResults.records||[]).find(r=>r.code===xwState.selectedCode);
+      if(rec) selHtml='<div class="xw-kv"><span>Selected:</span> <b>'+esc(rec.code)+'</b> — '+esc(rec.description)+'</div>'+
+        '<div class="xw-kv"><span>Speciality:</span> '+esc(rec.speciality)+' · <span>source:</span> '+esc(rec.source_file)+' p'+esc(rec.source_page)+'</div>'+
+        xwRatesHtml(rec.rates,'candidate selection — NOT approved until you approve','cand');
+    }
+
+    const selRef=xwState.selectedKey;
+    el.innerHTML=
+      '<div class="xw-sec"><h4>Hospital procedure (original — never modified)</h4>'+
+        '<div class="xw-kv" style="font-weight:600">'+esc(h.description_raw||h.item_name)+'</div>'+
+        '<div class="xw-kv"><span>tariff code:</span> '+esc(h.service_code||'—')+
+        ' · <span>dept:</span> '+esc(it.ref.department||'')+
+        ' · <span>payer:</span> '+esc(it.ref.section||'')+
+        ' · <span>SL:</span> '+esc(it.ref.sl_no||'—')+
+        ' · <span>page:</span> '+esc(it.ref.source_page==null?'—':it.ref.source_page)+
+        ' · <span>billed:</span> ₹'+esc(h.amount==null?'—':h.amount)+'</div>'+
+        '<div class="xw-kv"><span>Classification:</span> '+esc(it.classification.category)+
+        (it.classification.review?' (review)':'')+' · <span>match:</span> '+esc(m.method)+' / '+esc(m.confidence)+'</div>'+
+      '</div>'+
+      '<div class="xw-sec"><h4>Similarity suggestions (never auto-applied)</h4><div class="xw-suggest">'+sug+'</div></div>'+
+      '<div class="xw-sec"><h4>Current crosswalk mapping</h4>'+mpHtml+'</div>'+
+      '<div class="xw-sec"><h4>Catalogue search (1,998 records)</h4>'+
+        '<div class="xw-actions"><input id="xwCatSearch" placeholder="code / description / keyword" value="'+esc(xwState.catQuery)+'" style="flex:1;font:9px var(--mono);padding:4px 6px;border:1px solid var(--line);border-radius:7px">'+specSel+
+        '<button class="btn small" id="xwCatGo">Search</button></div>'+
+        '<div class="table-wrap" style="margin-top:6px;max-height:170px"><table class="xw-cat-table"><thead><tr><th>Code</th><th>Description</th><th>Speciality</th><th>Rates (Non-NABH/NABH/Super-Sp.)</th></tr></thead><tbody>'+catRows+'</tbody></table></div>'+
+      '</div>'+
+      '<div class="xw-sec"><h4>Comparison &amp; decision</h4>'+selHtml+
+        '<textarea class="xw-reason" id="xwReason" placeholder="Reason / evidence for this decision (required to approve)">'+esc(xwState.reason)+'</textarea>'+
+        '<div class="xw-actions">'+
+          '<button class="btn small primary gold" id="xwApproveBtn"'+(canAct?'':' disabled title="Save the draft first"')+'>Approve mapping</button>'+
+          '<button class="btn small soft" id="xwRejectBtn"'+(canAct?'':' disabled title="Save the draft first"')+'>Reject</button>'+
+          '<span class="helper">'+(xwState.selectedCode?('selected '+esc(xwState.selectedCode)):'select a catalogue entry to approve')+' · amounts/rates never used as identity evidence</span>'+
+        '</div>'+
+      '</div>';
+    void selRef;
+  }
+
+  async function xwDecide(action){
+    if(!rateState.claimId){ toast('Save the draft first to record crosswalk decisions.'); return; }
+    const it=xwState.selectedKey?xwFindItem(xwState.selectedKey):null;
+    if(!it) return;
+    const reasonEl=$('xwReason');
+    const reason=reasonEl?reasonEl.value.trim():'';
+    if(action==='approve'){
+      if(!xwState.selectedCode){ toast('Select a catalogue entry first (search or suggestion chip).'); return; }
+      if(!reason){ toast('A recorded reason is required to approve a crosswalk mapping.'); return; }
+    }
+    try{
+      const r=await fetch('api/claims/cghs/'+encodeURIComponent(rateState.claimId)+'/rates',
+        {method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({action, item_ref: it.ref,
+           catalogue_code: action==='approve'?xwState.selectedCode:undefined,
+           note: reason||undefined, via:'crosswalk'})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){ toast(d.error||('HTTP '+r.status)); return; }
+      rateState.mappings=d.rate_mappings||[];
+      xwState.reason='';
+      toast(action==='approve'
+        ? 'Crosswalk mapping approved with history — rate still pending base-rate confirmation.'
+        : 'Crosswalk mapping rejected — recorded with history.');
+      await analyzeRates();
+      if(window.GCSX.renderDraftReview) renderDraftReview();
+    }catch(e){ toast('Crosswalk decision failed: '+(e&&e.message||e)); }
+  }
+
+  function xwOpenFor(ref){
+    xwState.selectedKey=xwKey(ref);
+    xwState.selectedCode=null;
+    xwState.reason='';
+    renderXw();
+    const card=$('crosswalkCard');
+    if(card) card.scrollIntoView({behavior:'smooth', block:'start'});
+  }
+
+  async function xwPreviewImport(){
+    const text=($('xwCsvText')||{}).value||'';
+    const source=(($('xwCsvSource')||{}).value||'').trim()||'manual paste';
+    if(!rateState.claimId){ toast('Save the draft first, then import.'); return; }
+    if(!text.trim()){ toast('Paste CSV rows first.'); return; }
+    try{
+      const r=await fetch('api/claims/cghs/'+encodeURIComponent(rateState.claimId)+'/crosswalk/import',
+        {method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({csv_text:text, source, commit:false})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){ toast(d.error||('HTTP '+r.status)); return; }
+      xwState.preview=d.preview;
+      const rows=d.preview.rows||[];
+      const wrap=$('xwPreviewWrap'), tb=$('xwPreviewRows');
+      if(tb) tb.innerHTML=rows.map(row=>{
+        const st=row.status==='ok'?'<span class="rate-tag ok">valid</span>'
+          :row.status==='duplicate'?'<span class="rate-tag cand">duplicate</span>'
+          :row.status==='conflict'?'<span class="rate-tag bad">conflict</span>'
+          :'<span class="rate-tag bad">invalid</span>';
+        return '<tr><td>'+esc(row.row_no)+'</td>'+
+          '<td>'+esc(row.hospital_description)+(row.hospital_code?' <span class="rate-desc">'+esc(row.hospital_code)+'</span>':'')+'</td>'+
+          '<td>'+(row.catalogue?('<b>'+esc(row.catalogue.code)+'</b> '+esc(row.catalogue.description)+'<span class="rate-desc">₹'+esc(row.catalogue.rates.rate_non_nabh)+' / ₹'+esc(row.catalogue.rates.rate_nabh)+' / ₹'+esc(row.catalogue.rates.rate_super_speciality)+'</span>'):'—')+'</td>'+
+          '<td>'+st+'</td><td>'+esc(row.action)+'</td>'+
+          '<td>'+(row.issues||[]).map(x=>'<div class="rate-tag warn">'+esc(x)+'</div>').join('')+'</td></tr>';
+      }).join('');
+      if(wrap) wrap.style.display='block';
+      const s=d.preview.summary;
+      const hint=$('xwImportHint');
+      if(hint) hint.innerHTML='Preview: '+s.ok+' valid · '+s.invalid+' invalid · '+s.conflict+' conflict · '+s.duplicate+' duplicate → <b>'+d.preview.applied_would_be+' row(s) would be stored as pending</b>. Nothing saved yet.';
+      const commit=$('xwCommitBtn');
+      if(commit) commit.disabled=!(d.preview.applied_would_be>0);
+      toast('Preview ready — nothing stored yet.');
+    }catch(e){ toast('Preview failed: '+(e&&e.message||e)); }
+  }
+
+  async function xwCommitImport(){
+    const text=($('xwCsvText')||{}).value||'';
+    const source=(($('xwCsvSource')||{}).value||'').trim()||'manual paste';
+    if(!rateState.claimId||!text.trim()) return;
+    try{
+      const r=await fetch('api/claims/cghs/'+encodeURIComponent(rateState.claimId)+'/crosswalk/import',
+        {method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({csv_text:text, source, commit:true})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){ toast(d.error||('HTTP '+r.status)); return; }
+      rateState.mappings=d.rate_mappings||[];
+      xwState.imports=d.crosswalk_imports||xwState.imports;
+      const commit=$('xwCommitBtn'); if(commit) commit.disabled=true;
+      toast('Import committed: '+d.applied+' stored as PENDING · '+d.skipped+' skipped — approval still required.');
+      await analyzeRates();
+      if(window.GCSX.renderDraftReview) renderDraftReview();
+    }catch(e){ toast('Import failed: '+(e&&e.message||e)); }
+  }
+
+  async function xwExport(){
+    if(!rateState.claimId){ toast('Save the draft first, then export.'); return; }
+    try{
+      const r=await fetch('api/claims/cghs/'+encodeURIComponent(rateState.claimId)+'/crosswalk/export',
+        {method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({status_filter:'approved'})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){ toast(d.error||('HTTP '+r.status)); return; }
+      if(!d.rows){ toast('No approved mappings to export yet.'); return; }
+      const blob=new Blob([d.csv],{type:'text/csv'});
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(blob);
+      a.download=d.filename||'crosswalk_export.csv';
+      document.body.appendChild(a); a.click();
+      setTimeout(()=>{URL.revokeObjectURL(a.href); a.remove();},400);
+      toast('Exported '+d.rows+' approved mapping(s).');
+    }catch(e){ toast('Export failed: '+(e&&e.message||e)); }
+  }
+
   /* one-shot UI wiring (ids are unique in the document) */
   const rateAnalyzeBtn=$('rateAnalyze');
   if(rateAnalyzeBtn) rateAnalyzeBtn.addEventListener('click', ()=>analyzeRates());
@@ -1460,6 +1815,11 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     const btn=e.target.closest('[data-rate-action]'); if(!btn) return;
     const idx=parseInt(btn.getAttribute('data-i'),10);
     const action=btn.getAttribute('data-rate-action');
+    if(action==='crosswalk'){
+      const it=(rateState.analysis.items||[])[idx];
+      if(it && window.GCSX.xwOpenFor) window.GCSX.xwOpenFor(it.ref);
+      return;
+    }
     let code;
     if(action==='approve'){
       const pick=$('ratePick'+idx);
@@ -1470,6 +1830,41 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   });
   document.querySelectorAll('#page-cghs [data-ward]').forEach(b=>
     b.addEventListener('click', ()=>{ if(rateState.analysis) analyzeRates(); }));
+  /* Phase 6 — crosswalk workbench wiring */
+  const xwHospSearchEl=$('xwHospSearch');
+  if(xwHospSearchEl) xwHospSearchEl.addEventListener('input', ()=>renderXwList());
+  const xwDetailEl=$('xwDetail');
+  if(xwDetailEl) xwDetailEl.addEventListener('click', e=>{
+    const codeEl=e.target.closest('[data-xw-code]');
+    if(codeEl){ xwState.selectedCode=codeEl.getAttribute('data-xw-code'); renderXwDetail(); return; }
+    if(e.target.id==='xwCatGo'){ xwSearchCatalogue(); return; }
+    if(e.target.id==='xwApproveBtn'){ xwDecide('approve'); return; }
+    if(e.target.id==='xwRejectBtn'){ xwDecide('reject'); return; }
+  });
+  if(xwDetailEl) xwDetailEl.addEventListener('change', e=>{
+    if(e.target.id==='xwCatSpec'){ xwState.catSpec=e.target.value; xwSearchCatalogue(); }
+    if(e.target.id==='xwReason'){ xwState.reason=e.target.value; }
+  });
+  if(xwDetailEl) xwDetailEl.addEventListener('input', e=>{
+    if(e.target.id==='xwReason'){ xwState.reason=e.target.value; }
+  });
+  const xwHospListEl=$('xwHospList');
+  if(xwHospListEl) xwHospListEl.addEventListener('click', e=>{
+    const item=e.target.closest('[data-xw-key]'); if(!item) return;
+    xwState.selectedKey=item.getAttribute('data-xw-key');
+    xwState.selectedCode=null;
+    renderXwList(); renderXwDetail();
+  });
+  const xwImportToggle=$('xwImportToggle');
+  if(xwImportToggle) xwImportToggle.addEventListener('click', ()=>{
+    const p=$('xwImportPanel'); if(p) p.style.display = p.style.display==='none'?'block':'none';
+  });
+  const xwPreviewBtn=$('xwPreviewBtn');
+  if(xwPreviewBtn) xwPreviewBtn.addEventListener('click', xwPreviewImport);
+  const xwCommitBtn=$('xwCommitBtn');
+  if(xwCommitBtn) xwCommitBtn.addEventListener('click', xwCommitImport);
+  const xwExportBtn=$('xwExportBtn');
+  if(xwExportBtn) xwExportBtn.addEventListener('click', xwExport);
   /* Railway rate status — read from its own store; never CGHS data */
   (async()=>{
     try{
@@ -1562,7 +1957,9 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         duplicate_decisions: (scheme==='cghs' && dupState.decisions.length) ? dupState.decisions : undefined,
         /* Phase 5: manual catalogue mappings travel with the draft
            (server re-validates every mapping against a fresh match) */
-        rate_mappings: (scheme==='cghs' && rateState.mappings.length) ? rateState.mappings : undefined
+        rate_mappings: (scheme==='cghs' && rateState.mappings.length) ? rateState.mappings : undefined,
+        /* Phase 6: crosswalk import audit log (batch provenance) */
+        crosswalk_imports: (scheme==='cghs' && xwState.imports.length) ? xwState.imports : undefined
       };
       const res = await fetch('api/claims',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       const data = await res.json().catch(()=>({}));
@@ -1577,6 +1974,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         renderDraftReview();
         renderDuplicates();
         renderRates();
+        renderXw();
       }
       toast('Draft saved locally · '+String(data.scheme).toUpperCase()+' · '+data.claim_id+extra);
       window.GCS && window.GCS.refreshSaved && window.GCS.refreshSaved();
@@ -1588,6 +1986,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   window.GCSX.openClaim = openClaim;
   window.GCSX.analyzeDuplicates = analyzeDuplicates;
   window.GCSX.analyzeRates = analyzeRates;
+  window.GCSX.renderXw = renderXw;
+  window.GCSX.xwOpenFor = xwOpenFor;
 })();
 </script>
 <script>

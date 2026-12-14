@@ -371,6 +371,10 @@ class ClaimDocument:
     # history). Plain dicts; validated against a fresh deterministic match
     # at save time. No rate is ever auto-assigned or auto-approved.
     rate_mappings: list = field(default_factory=list)       # list[dict]
+    # Phase 6: crosswalk CSV import audit log (batch provenance: source,
+    # date, preview summary). Server-stamped via the import endpoint;
+    # travels with the draft like rate_mappings.
+    crosswalk_imports: list = field(default_factory=list)   # list[dict]
 
     def touch(self) -> None:
         self.updated_at = _now_iso()

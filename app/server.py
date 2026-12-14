@@ -192,6 +192,17 @@ def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
         else:
             claim.rate_mappings = []
 
+    # Phase 6: crosswalk import audit log travels with the draft (batch
+    # provenance only — entries themselves carry per-row provenance).
+    crosswalk_imports = payload.get("crosswalk_imports")
+    if crosswalk_imports is not None:
+        if not isinstance(crosswalk_imports, list):
+            raise ValueError("crosswalk_imports must be a list")
+        if crosswalk_imports and scheme != "cghs":
+            raise ValueError("crosswalk imports are CGHS-only")
+        claim.crosswalk_imports = [dict(x) for x in crosswalk_imports
+                                   if isinstance(x, dict)]
+
     # Phase 3: flag portal-vs-hospital mismatches (both sources preserved).
     from .portal import detect_conflicts
     claim.source_conflicts = detect_conflicts(claim)
@@ -301,6 +312,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/rates/match":
             self._handle_rates_match()
             return
+        if route == "/api/crosswalk/search":
+            self._handle_crosswalk_search()
+            return
         if route == "/api/claims":
             self._handle_claim_save()
             return
@@ -312,6 +326,13 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 6 and parts[5] == "rates":
                 self._handle_claim_rates(parts[3], parts[4])
                 return
+            if len(parts) == 7 and parts[5] == "crosswalk":
+                if parts[6] == "import":
+                    self._handle_crosswalk_import(parts[3], parts[4])
+                    return
+                if parts[6] == "export":
+                    self._handle_crosswalk_export(parts[3], parts[4])
+                    return
         self._send_json({"error": "not found"}, 404)
 
     def _handle_claim_save(self) -> None:
@@ -634,13 +655,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_claim_rates(self, scheme: str, claim_id: str) -> None:
         """POST /api/claims/<scheme>/<id>/rates — record a manual mapping
-        decision (approve/reject) with server-stamped history.
+        decision (approve/reject/revise) with server-stamped history.
 
         Body: {"action": approve|reject, "item_ref": {dept_index,
-        item_index}, "catalogue_code"?: str, "note"?: str}. The chosen code
-        must already be among the deterministic match candidates — a rate
-        can never be invented here, and no rate is calculated while the
-        base-rate column is unconfirmed.
+        item_index}, "catalogue_code"?, "note"?, "via"?: "match"|
+        "crosswalk"}. Default via="match" keeps the Phase 5 gate: the code
+        must be among the deterministic match candidates. via="crosswalk"
+        records an explicit workbench decision against ANY catalogue
+        record and REQUIRES a non-empty reason — still a human action,
+        never automatic. No rate is calculated while the base-rate column
+        is unconfirmed.
         """
         from .rates import match_extraction
         from .models import _now_iso
@@ -664,8 +688,11 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(ref, dict) or ref.get("dept_index") is None \
                     or ref.get("item_index") is None:
                 raise ValueError("item_ref with dept_index/item_index required")
-            note = str(body.get("note") or "")
+            note = str(body.get("note") or "").strip()
             code = str(body.get("catalogue_code") or "")
+            via = str(body.get("via") or "match")
+            if via not in ("match", "crosswalk"):
+                raise ValueError("via must be match|crosswalk")
 
             claim = self.ctx.store.load(scheme, claim_id)
             if claim.extraction is None:
@@ -693,97 +720,151 @@ class Handler(BaseHTTPRequestHandler):
                  and (m.get("item_ref") or {}).get("dept_index") == key[0]
                  and (m.get("item_ref") or {}).get("item_index") == key[1]),
                 None)
+            _src = claim.extraction.get("source") or {}
+            source_file = str(_src.get("filename")
+                              or _src.get("source_file") or "")
+            bill_ref = {"claim_id": claim.claim_id,
+                        "source_file": source_file}
+            hospital = target["hospital"]
+
+            def _base_entry(status: str) -> dict:
+                """Shared Phase 6 record: every field the crosswalk model
+                requires, originals kept verbatim and independent."""
+                return {
+                    "mapping_id": ((existing or {}).get("mapping_id")
+                               or "m-" + __import__("uuid").uuid4().hex[:8]),
+                    "item_ref": dict(entry_ref),
+                    "hospital_description": hospital["description_raw"],
+                    "hospital_code": hospital.get("service_code", ""),
+                    "department": entry_ref.get("department", ""),
+                    "payer_group": entry_ref.get("section", ""),
+                    "bill_reference": bill_ref,
+                    "normalized_description": target["match"]["evidence"]
+                        .get("normalized", ""),
+                    "catalogue_code": None,
+                    "catalogue_description": None,
+                    "catalogue_rates": None,
+                    "catalogue_speciality": None,
+                    "method": target["match"]["method"],
+                    "evidence": dict(target["match"]["evidence"]),
+                    "reason": note,
+                    "note": note,
+                    "status": status,
+                    "approved_at": None,
+                    "decided_at": now,
+                    "approved_by": "user",
+                    "version": (int((existing or {}).get("version") or 1)
+                                + (1 if existing else 0)),
+                    "candidates": target["match"]["candidates"],
+                    "history": list((existing or {}).get("history") or []),
+                }
 
             if action == "approve":
                 if not code:
                     raise ValueError("catalogue_code is required to approve")
-                allowed = {c["code"] for c in target["match"]["candidates"]}
-                if not allowed:
-                    self._send_json({
-                        "error": "no catalogue candidates for this item — "
-                                 "a rate can never be assigned without "
-                                 "match evidence"}, 409)
-                    return
-                if code not in allowed:
-                    self._send_json({
-                        "error": f"code {code} is not among the current "
-                                 "candidates", "candidates": sorted(allowed)},
-                        409)
-                    return
                 try:
                     record = self.ctx.cghs_catalogue.get(code)
                 except KeyError:
                     self._send_json({"error": f"unknown catalogue code {code}"},
                                     400)
                     return
-                if existing is not None and existing.get("status") == "approved":
-                    self._send_json(
-                        {"error": "already approved — reject first to change "
-                                  "(history must stay explicit)"}, 409)
-                    return
-                cand = next(c for c in target["match"]["candidates"]
-                            if c["code"] == code)
-                entry = {
-                    "item_ref": entry_ref,
-                    "hospital_description": target["hospital"]["description_raw"],
-                    "normalized_description": target["match"]["evidence"]
-                        .get("normalized", ""),
-                    "catalogue_code": code,
-                    "catalogue_description": record.description,
-                    "method": target["match"]["method"],
-                    "status": "approved",
-                    "approved_at": now,
-                    "approved_by": "user",
-                    "candidates": target["match"]["candidates"],
-                    "history": [],
-                    "note": note,
-                }
-                if existing is not None:
-                    entry["history"] = list(existing.get("history") or [])
-                    entry["history"].append({
-                        "action": "approve", "at": now, "by": "user",
-                        "note": note,
-                        "previous_status": existing.get("status")})
-                    idx = claim.rate_mappings.index(existing)
-                    claim.rate_mappings[idx] = entry
+                allowed = {c["code"] for c in target["match"]["candidates"]}
+                if via == "crosswalk":
+                    # explicit workbench approval: any catalogue record may
+                    # be chosen, but the decision needs a recorded reason
+                    if not note:
+                        self._send_json(
+                            {"error": "crosswalk approval requires a "
+                                      "non-empty reason"}, 400)
+                        return
                 else:
-                    entry["history"] = [{"action": "approve", "at": now,
+                    if not allowed:
+                        self._send_json({
+                            "error": "no catalogue candidates for this item "
+                                     "— a rate can never be assigned "
+                                     "without match evidence"}, 409)
+                        return
+                    if code not in allowed:
+                        self._send_json({
+                            "error": f"code {code} is not among the current "
+                                     "candidates",
+                            "candidates": sorted(allowed)}, 409)
+                        return
+                if existing is not None and \
+                        existing.get("status") == "approved" and \
+                        existing.get("catalogue_code") == code:
+                    self._send_json(
+                        {"error": "already approved with this code — no "
+                                  "change to record (history must stay "
+                                  "explicit)"}, 409)
+                    return
+                entry = _base_entry("approved")
+                entry["catalogue_code"] = code
+                entry["catalogue_description"] = record.description
+                entry["catalogue_rates"] = {
+                    "rate_non_nabh": record.rate_non_nabh_raw,
+                    "rate_nabh": record.rate_nabh_raw,
+                    "rate_super_speciality": record.rate_super_speciality_raw,
+                }
+                entry["catalogue_speciality"] = record.speciality
+                entry["approved_at"] = now
+                entry["method"] = ("crosswalk_manual" if via == "crosswalk"
+                                   else target["match"]["method"])
+                entry["evidence"]["via"] = via
+                if via == "crosswalk":
+                    entry["evidence"]["selected_from"] = "catalogue_search"
+                if existing is None:
+                    entry["history"] = [{
+                        "action": "approve", "at": now, "by": "user",
+                        "note": note, "via": via}]
+                    claim.rate_mappings.append(entry)
+                else:
+                    prev = existing.get("catalogue_code")
+                    if existing.get("status") == "approved" and prev != code:
+                        entry["history"].append({
+                            "action": "revise", "at": now, "by": "user",
+                            "note": note, "via": via,
+                            "previous_code": prev,
+                            "previous_version":
+                                int(existing.get("version") or 1)})
+                    else:
+                        entry["history"].append({
+                            "action": "approve", "at": now, "by": "user",
+                            "note": note, "via": via,
+                            "previous_status": existing.get("status")})
+                    claim.rate_mappings[
+                        claim.rate_mappings.index(existing)] = entry
+            else:  # reject — explicit, reversible via later approval
+                entry = _base_entry("rejected")
+                if existing is not None:
+                    entry["method"] = existing.get("method") or \
+                        target["match"]["method"]
+                if existing is None:
+                    entry["history"] = [{"action": "reject", "at": now,
                                          "by": "user", "note": note}]
                     claim.rate_mappings.append(entry)
-            else:  # reject
-                if existing is None:
-                    entry = {
-                        "item_ref": entry_ref,
-                        "hospital_description":
-                            target["hospital"]["description_raw"],
-                        "normalized_description":
-                            target["match"]["evidence"].get("normalized", ""),
-                        "catalogue_code": None,
-                        "catalogue_description": None,
-                        "method": target["match"]["method"],
-                        "status": "rejected",
-                        "approved_at": None,
-                        "approved_by": "user",
-                        "candidates": target["match"]["candidates"],
-                        "history": [{"action": "reject", "at": now,
-                                     "by": "user", "note": note}],
-                        "note": note,
-                    }
-                    claim.rate_mappings.append(entry)
                 else:
-                    existing["status"] = "rejected"
-                    existing["approved_at"] = now
-                    existing["note"] = note or existing.get("note", "")
-                    existing.setdefault("history", []).append(
-                        {"action": "reject", "at": now, "by": "user",
-                         "note": note})
-                    entry = existing
+                    entry["catalogue_code"] = existing.get("catalogue_code")
+                    entry["catalogue_description"] = existing.get(
+                        "catalogue_description")
+                    entry["catalogue_rates"] = existing.get("catalogue_rates")
+                    entry["catalogue_speciality"] = existing.get(
+                        "catalogue_speciality")
+                    entry["approved_at"] = existing.get("approved_at")
+                    entry["status"] = "rejected"
+                    entry["history"].append({
+                        "action": "reject", "at": now, "by": "user",
+                        "note": note,
+                        "previous_status": existing.get("status")})
+                    claim.rate_mappings[
+                        claim.rate_mappings.index(existing)] = entry
 
             self.ctx.store.save(claim)
             self._send_json({
                 "ok": True,
                 "claim_id": claim.claim_id,
                 "action": action,
+                "via": via,
                 "base_rate_column": None,
                 "production_enabled": False,
                 "rate_mappings": claim.rate_mappings,
@@ -797,6 +878,155 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, 400)
         except Exception as exc:
             self._send_json({"error": f"rate action failed: {exc}"}, 500)
+
+    def _handle_crosswalk_search(self) -> None:
+        """POST /api/crosswalk/search — stateless search across the
+        1,998 CGHS catalogue records (code / description / speciality).
+        Returns all three rate columns per record. Search never stores,
+        never approves, never maps anything."""
+        from .rates import search_catalogue
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 100_000:
+                raise ValueError("missing or oversized body")
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+            self._send_json(search_catalogue(
+                self.ctx.cghs_catalogue,
+                query=str(body.get("query") or ""),
+                speciality=body.get("speciality") or None,
+                limit=body.get("limit", 25)), 200)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"error": f"crosswalk search failed: {exc}"}, 500)
+
+    def _handle_crosswalk_import(self, scheme: str, claim_id: str) -> None:
+        """POST /api/claims/<scheme>/<id>/crosswalk/import — two-step CSV
+        import: mode preview (default) validates and shows the result
+        WITHOUT storing anything; mode commit re-validates and stores the
+        valid rows as status ``pending`` — an import never approves a
+        mapping. Every batch records source + date in
+        claim.crosswalk_imports; each row's provenance is embedded in the
+        mapping entry itself.
+        """
+        from .rates import (apply_import_rows, build_import_preview,
+                            parse_crosswalk_csv)
+        from .models import _now_iso
+        try:
+            if scheme != "cghs":
+                self._send_json({
+                    "error": "crosswalk import is CGHS-only — Railway "
+                             "keeps its own pending catalogue"}, 409)
+                return
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 5_000_000:
+                raise ValueError("missing or oversized body")
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+            csv_text = body.get("csv_text")
+            if not isinstance(csv_text, str):
+                raise ValueError("csv_text is required")
+            commit = bool(body.get("commit"))
+            source = str(body.get("source") or "manual paste").strip() \
+                or "manual paste"
+
+            claim = self.ctx.store.load(scheme, claim_id)
+            if claim.extraction is None:
+                self._send_json(
+                    {"error": "claim has no extraction snapshot"}, 409)
+                return
+            now = _now_iso()
+            rows = parse_crosswalk_csv(csv_text)
+            preview = build_import_preview(
+                rows, claim.extraction, self.ctx.cghs_catalogue,
+                claim.rate_mappings, source=source, now=now)
+            if not commit:
+                self._send_json({
+                    "commit": False,
+                    "preview": preview,
+                    "note": "preview only — nothing stored; imported rows "
+                            "are never approved automatically",
+                    "base_rate_column": None,
+                    "production_enabled": False,
+                }, 200)
+                return
+            result = apply_import_rows(
+                preview, claim.rate_mappings, source=source, now=now)
+            claim.crosswalk_imports.append({
+                "source": source,
+                "at": now,
+                "summary": preview["summary"],
+                "applied": result["applied"],
+                "skipped": result["skipped"],
+            })
+            self.ctx.store.save(claim)
+            self._send_json({
+                "commit": True,
+                "preview": preview,
+                "applied": result["applied"],
+                "skipped": result["skipped"],
+                "rate_mappings": claim.rate_mappings,
+                "crosswalk_imports": claim.crosswalk_imports,
+                "base_rate_column": None,
+                "production_enabled": False,
+                "note": "imported rows are status=pending — explicit "
+                        "approval still required in the workbench",
+            }, 200)
+        except FileNotFoundError as exc:
+            self._send_json({"error": f"claim not found: {exc}"}, 404)
+        except ClaimCipherError as exc:
+            self._send_json({"error": str(exc)}, 500)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json(
+                {"error": f"crosswalk import failed: {exc}"}, 500)
+
+    def _handle_crosswalk_export(self, scheme: str, claim_id: str) -> None:
+        """POST /api/claims/<scheme>/<id>/crosswalk/export — CSV export
+        of stored mappings for backup/review (default: approved only)."""
+        from .rates import export_mappings_csv
+        try:
+            if scheme != "cghs":
+                self._send_json({
+                    "error": "crosswalk export is CGHS-only"}, 409)
+                return
+            length = int(self.headers.get("Content-Length") or 0)
+            body = {}
+            if length:
+                if length > 1_000_000:
+                    raise ValueError("oversized body")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("body must be a JSON object")
+            status_filter = str(body.get("status_filter") or "approved")
+            if status_filter not in ("approved", "all", "pending",
+                                     "rejected"):
+                raise ValueError(
+                    "status_filter must be approved|pending|rejected|all")
+            claim = self.ctx.store.load(scheme, claim_id)
+            csv_text, n = export_mappings_csv(claim.rate_mappings,
+                                              status_filter)
+            self._send_json({
+                "csv": csv_text,
+                "rows": n,
+                "status_filter": status_filter,
+                "filename": f"{claim_id}_crosswalk_{status_filter}.csv",
+                "base_rate_column": None,
+                "production_enabled": False,
+            }, 200)
+        except FileNotFoundError as exc:
+            self._send_json({"error": f"claim not found: {exc}"}, 404)
+        except ClaimCipherError as exc:
+            self._send_json({"error": str(exc)}, 500)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json(
+                {"error": f"crosswalk export failed: {exc}"}, 500)
 
     def _handle_extract(self) -> None:
         """POST /api/extract — run Phase 2 extraction on an uploaded PDF.
