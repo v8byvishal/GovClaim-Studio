@@ -120,7 +120,18 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
             <div id="portalFeedback" class="helper" style="margin-top:9px">No portal rows parsed yet.</div>
             <div id="portalPreview" style="margin-top:10px;display:none">
               <div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Portal row preview</strong><span class="tag" id="portalRowCount">0 rows</span></div>
-              <div class="table-wrap"><table><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody id="portalRows"></tbody></table></div>
+              <div class="table-wrap"><table><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Evidence</th></tr></thead><tbody id="portalRows"></tbody></table></div>
+            </div>
+            <div id="portalUnrecognized" class="helper" style="margin-top:9px;display:none"></div>
+            <div id="portalCorrectionsWrap" style="margin-top:10px;display:none">
+              <div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Corrections to parsed fields</strong><span class="tag" id="portalCorrCount">0 corrections</span></div>
+              <div class="portal-tools">
+                <select id="portalCorrTarget" style="max-width:250px;font:10px var(--mono);padding:6px;border:1px solid var(--line);border-radius:8px;background:#fff"></select>
+                <input id="portalCorrValue" placeholder="Corrected value" style="flex:1;min-width:130px;font:10px var(--mono);padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:#fff">
+                <button class="btn small" id="addPortalCorr">Record correction</button>
+              </div>
+              <div class="helper" style="margin-top:5px">Originals are preserved — corrections are stored separately and shown with their parsed originals.</div>
+              <div id="portalCorrList" class="corr-list" style="margin-top:8px"></div>
             </div>
             <div style="height:1px;background:var(--line);margin:17px 0"></div>
             <div class="card-head"><div><div class="eyebrow">Rate input</div><div class="card-title">Semi-Private rate list</div><div class="card-desc">Upload your Semi-Private base rate list. It will be used for the three procedure-rate options below.</div></div><span class="tag gold">User supplied rates</span></div>
@@ -177,6 +188,17 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <div class="card-head"><div><div class="eyebrow">Review & combine</div><div class="card-title">Duplicate medicine / consumable review</div><div class="card-desc">Same product and compatible specifications can be reviewed for merging. Different PMIS references alone do not prevent a candidate.</div></div><span class="tag gold">Approval required</span></div>
           <div class="duplicate-layout"><div class="dup-info"><strong>Identity comparison</strong><p>Compare item code, medicine name, ingredient, strength, form, pack and unit. Preserve original amounts and source rows.</p></div><div class="dup-info"><strong>Safe merge controls</strong><p>Side-by-side preview · approve or reject · undo · separate payer categories · original-row history.</p></div></div>
           <div class="dup-empty" style="margin-top:10px" id="dupEmpty">Duplicate candidates will appear after the department extraction backend is connected.</div>
+        </section>
+
+        <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Draft review</div><div class="card-title">Combined claim draft review</div><div class="card-desc">Patient &amp; admission · hospital bill financial summary · CGHS portal claim information · department items · unresolved discrepancies. Sources stay separate and labelled — nothing is silently replaced.</div></div><span class="tag purple" id="revStatus">Empty draft</span></div>
+          <div class="rev-grid">
+            <div class="rev-panel"><strong>Patient &amp; admission</strong><div class="rev-body" id="revPatient">—</div></div>
+            <div class="rev-panel"><strong>Hospital bill financial summary</strong><div class="rev-body" id="revFinance">—</div></div>
+            <div class="rev-panel"><strong>CGHS portal claim information</strong><div class="rev-body" id="revPortal">—</div></div>
+            <div class="rev-panel"><strong>Department-wise bill items</strong><div class="rev-body" id="revDepts">—</div></div>
+            <div class="rev-panel rev-wide"><strong>Unresolved discrepancies &amp; review items</strong><div class="rev-body" id="revIssues">—</div></div>
+          </div>
         </section>
 
         <section class="card" style="margin-top:14px">
@@ -416,7 +438,13 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
       el(scheme,'wardNote').innerHTML=wardNotes[btn.dataset.ward];
     }));
 
-    el(scheme,'parsePaste').addEventListener('click',()=>{
+    el(scheme,'parsePaste').addEventListener('click',async ()=>{
+      if(scheme==='cghs'){
+        /* Phase 3: CGHS preview uses the same server-side parser that
+           persists the claim — Railway keeps its existing workflow. */
+        if(window.GCSX && window.GCSX.parsePortal){ await window.GCSX.parsePortal(); }
+        return;
+      }
       const raw=el(scheme,'portalPaste').value;const result=parsePortalText(raw);
       el(scheme,'portalFeedback').textContent=result.rows.length?`${result.rows.length} candidate rows detected. Review the scheme-specific parser mapping before production use. ${result.unparsed} lines were not recognized.`:'No structured rows detected. Original text is retained in this UI session; connect the scheme-specific parser.';
       el(scheme,'portalFeedback').style.color=result.rows.length?'var(--green)':'var(--amber)';
@@ -424,7 +452,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
       el(scheme,'portalPreview').style.display='block';el(scheme,'portalRowCount').textContent=result.rows.length+' rows';
       el(scheme,'portalTotal').textContent=result.rows.length?money(result.rows.reduce((a,b)=>a+b.amount,0)):'—';
     });
-    el(scheme,'clearPaste').addEventListener('click',()=>{el(scheme,'portalPaste').value='';el(scheme,'portalPreview').style.display='none';el(scheme,'portalFeedback').textContent='No claim rows parsed yet.';el(scheme,'portalTotal').textContent='—';toast('Paste area cleared.');});
+    el(scheme,'clearPaste').addEventListener('click',()=>{el(scheme,'portalPaste').value='';el(scheme,'portalPreview').style.display='none';el(scheme,'portalFeedback').textContent='No claim rows parsed yet.';el(scheme,'portalTotal').textContent='—';if(scheme==='cghs'&&window.GCSX&&window.GCSX.resetPortal){window.GCSX.resetPortal();}toast('Paste area cleared.');});
 
     pageEl(scheme).querySelectorAll('[data-dept]').forEach(btn=>btn.addEventListener('click',()=>{
       pageEl(scheme).querySelectorAll('[data-dept]').forEach(x=>x.classList.toggle('active',x===btn));
@@ -474,6 +502,21 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
 .dept-tab em{font-style:normal;font-size:8px;color:var(--aub);background:#f3eaf3;border-radius:5px;padding:1px 4px;margin-left:3px}
 tr.row-review td{background:#fffaf0}
 tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
+/* Phase 3 — portal evidence, corrections and combined draft review */
+.rev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.rev-panel{border:1px solid var(--line);border-radius:10px;padding:10px 11px;background:#fbfcfd}
+.rev-panel.rev-wide{grid-column:1/-1}
+.rev-panel>strong{font-size:9.5px;display:block;margin-bottom:6px;color:var(--aub)}
+.rev-body{font-size:9.5px;color:var(--soft);line-height:1.55}
+.rev-body b{color:var(--ink);font-weight:650}
+.rev-src{display:inline-block;font-size:8px;padding:1px 5px;border-radius:5px;background:#eef2f6;color:#5b6b7c;margin-left:4px}
+.rev-src.portal{background:#f3eaf3;color:#7a3d86}
+.rev-issue{padding:6px 8px;border:1px solid #f0d9a8;border-radius:8px;background:#fffaf0;color:#6e5100;margin-top:5px;font-size:9.5px}
+.rev-issue.ok{border-color:#cfe8d2;background:#f2fbf4;color:#22663a}
+.unc-line{display:flex;gap:8px;padding:3px 0;border-bottom:1px dashed #e6ebee;font:9px/1.5 var(--mono);color:var(--muted)}
+.unc-line b{color:var(--ink);min-width:34px}
+.portal-corr-row{padding:5px 8px;border:1px dashed #d9a441;border-radius:7px;background:#fffaf0;color:#6e5100;margin-top:4px;font-size:9.5px}
+.open-claim-btn{margin-left:6px}
 </style>
 <script>
 /* Phase 2 — hospital PDF extraction wiring: real POST /api/extract calls,
@@ -488,6 +531,10 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   const el = (scheme,id) => $(sid(scheme,id));
   const schemes = ['cghs','railway'];
   const state = {};   // scheme -> {data, originals:{inputId: value}}
+  /* Phase 3 — portal paste (CGHS only; Railway keeps its existing flow) */
+  const portalState = {cghs: {parsed: null, corrections: []}};
+  /* Phase 3 — loaded-draft history: top-level corrections + source conflicts */
+  const draftState = {cghs: {corrections: [], conflicts: []}};
 
   /* input id -> {g: extraction group, k: key inside group, out: claim save key} */
   const FIELDS = [
@@ -682,9 +729,10 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       }
       markField(scheme, f.id, ev || {value:null, review:false, note:'label not found on this bill'});
     });
-    state[scheme] = {data, originals};
+    state[scheme] = Object.assign({}, state[scheme], {data, originals});
     renderPanel(scheme);
     renderTabs(scheme, data);
+    if(scheme==='cghs' && window.GCSX && window.GCSX.renderDraftReview) window.GCSX.renderDraftReview();
     /* live correction tracking */
     Object.keys(originals).forEach(id=>{
       const input = el(scheme, id);
@@ -747,6 +795,261 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     if(newBtn) newBtn.addEventListener('click', ()=>resetExtraction(scheme));
   }
 
+  /* ---- Phase 3: portal paste (CGHS), corrections, combined draft review ----
+     The CGHS preview is produced by the SAME server-side parser that
+     persists the claim, so what the user reviews is what gets saved.
+     Raw pasted text is carried byte-exact; unrecognized lines are shown
+     verbatim, never discarded. */
+  const fmtMoney = v => '₹'+Number(v).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const effPortalTotal = () => {
+    const p = portalState.cghs.parsed;
+    if(!p || !p.rows || !p.rows.length) return null;
+    const amounts = p.rows.map(r=>Number(r.amount)||0);
+    (portalState.cghs.corrections||[]).forEach(c=>{
+      const m = /^rows\[(\d+)\]\.amount$/.exec(c.target||'');
+      if(m && c.applied!==false && amounts[Number(m[1])]!==undefined){
+        const v = Number(String(c.value).replace(/[₹,\s]/g,''));
+        if(Number.isFinite(v)) amounts[Number(m[1])]=v;
+      }
+    });
+    return amounts.reduce((a,b)=>a+b,0);
+  };
+
+  function renderPortalCGHS(){
+    const p = portalState.cghs.parsed;
+    const fb=$('portalFeedback'), prev=$('portalPreview'), unc=$('portalUnrecognized'),
+      corrWrap=$('portalCorrectionsWrap'), pt=$('portalTotal');
+    if(!p){
+      if(fb){fb.textContent='No portal rows parsed yet.';fb.style.color='';}
+      if(prev) prev.style.display='none';
+      if(unc){unc.style.display='none';unc.innerHTML='';}
+      if(corrWrap) corrWrap.style.display='none';
+      if(pt) pt.textContent='—';
+      return;
+    }
+    const rows = p.rows||[];
+    if(fb){
+      fb.textContent = rows.length
+        ? rows.length+' candidate row(s) parsed ('+p.parse_status+') · '+(p.unparsed_lines||0)+' unrecognized line(s) retained verbatim · scalar field mappings: '+(p.mapping_status==='awaiting_sample'?'awaiting a real portal sample':'mapped')+' · review before production use.'
+        : 'No structured rows detected ('+p.parse_status+') — the original pasted text is retained in full.';
+      fb.style.color = rows.length ? 'var(--green)' : 'var(--amber)';
+    }
+    if(prev){
+      prev.style.display = rows.length ? 'block' : 'none';
+      const rc=$('portalRowCount'); if(rc) rc.textContent=rows.length+' rows';
+      const tb=$('portalRows');
+      if(tb) tb.innerHTML = rows.slice(0,60).map(r=>
+        '<tr'+(r.review?' class="row-review"':'')+' title="'+esc('L'+r.line+': '+String(r.source_text||''))+'">'+
+        '<td class="mono">'+esc(r.code)+'</td><td>'+esc(r.description)+'</td>'+
+        '<td>'+esc(r.qty)+'</td><td>'+esc(r.rate)+'</td><td>'+esc(r.amount_raw!=null?r.amount_raw:r.amount)+'</td>'+
+        '<td class="mono">L'+esc(String(r.line))+'</td></tr>').join('')
+        || '<tr><td colspan="6" class="empty-cell">No preview rows detected</td></tr>';
+    }
+    const tot = effPortalTotal();
+    if(pt) pt.textContent = tot!=null ? fmtMoney(tot) : '—';
+    const unrec = p.unrecognized||[];
+    if(unc){
+      if(unrec.length){
+        unc.style.display='block';
+        unc.innerHTML = '<strong>'+unrec.length+' unrecognized line(s) retained verbatim:</strong>'+
+          unrec.slice(0,20).map(u=>'<div class="unc-line"><b>L'+esc(String(u.n))+'</b><span>'+esc(u.text)+'</span></div>').join('')+
+          (unrec.length>20?'<div class="unc-line">… '+(unrec.length-20)+' more</div>':'');
+      } else { unc.style.display='none'; unc.innerHTML=''; }
+    }
+    renderPortalCorrections();
+  }
+
+  function renderPortalCorrections(){
+    const wrap=$('portalCorrectionsWrap'); if(!wrap) return;
+    const p=portalState.cghs.parsed, corrs=portalState.cghs.corrections||[];
+    const cc=$('portalCorrCount'); if(cc) cc.textContent=corrs.length+' correction'+(corrs.length===1?'':'s');
+    const sel=$('portalCorrTarget');
+    if(sel){
+      const rows=(p&&p.rows)||[];
+      sel.innerHTML = rows.map((r,i)=>'<option value="rows['+i+'].amount">Row '+(i+1)+' ('+esc(r.code||r.description||'')+') · amount</option>').join('')+
+        rows.map((r,i)=>'<option value="rows['+i+'].description">Row '+(i+1)+' · description</option>').join('');
+      sel.disabled = !rows.length;
+    }
+    const list=$('portalCorrList');
+    if(list) list.innerHTML = corrs.length
+      ? corrs.map(c=>'<div class="portal-corr-row">'+(c.applied===false?'<b>⚠ not applied</b> — ':'')+'<b>'+esc(c.target)+'</b>: “'+esc(c.original==null?'—':c.original)+'” → “'+esc(c.value)+'”'+(c.note?' · '+esc(c.note):'')+'</div>').join('')
+      : '<span class="helper">No corrections yet — parsed originals stay untouched.</span>';
+    wrap.style.display = p ? 'block' : 'none';
+  }
+
+  async function parsePortal(){
+    const ta=$('portalPaste'); const text=ta?String(ta.value):'';   // EXACT — never trimmed
+    if(!text){ resetPortal(); return; }
+    try{
+      const r=await fetch('api/portal/parse',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({text, portal_corrections: portalState.cghs.corrections||[]})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){ toast('Parse failed: '+(d.error||('HTTP '+r.status))); return; }
+      portalState.cghs.parsed=d;
+      portalState.cghs.corrections=d.corrections||portalState.cghs.corrections;
+      renderPortalCGHS(); renderDraftReview();
+    }catch(e){ toast('Parse failed: '+(e&&e.message||e)); }
+  }
+  function resetPortal(){
+    portalState.cghs={parsed:null,corrections:[]};
+    renderPortalCGHS(); renderDraftReview();
+  }
+
+  function renderDraftReview(){
+    const rp=$('revPatient'), rf=$('revFinance'), rpo=$('revPortal'),
+      rd=$('revDepts'), ri=$('revIssues'), rs=$('revStatus');
+    if(!rp) return;
+    const st=state.cghs||{}, p=portalState.cghs.parsed,
+      corrs=portalState.cghs.corrections||[],
+      dr=draftState.cghs||{corrections:[],conflicts:[]};
+    const fv=id=>{const n=$(id);return n?String(n.value||'').trim():'';};
+    const srcTag = st.data ? '<span class="rev-src">hospital extraction</span>' : '<span class="rev-src">form entry</span>';
+    const anyForm = fv('patientName')||fv('uhid')||fv('billNumber')||fv('serviceAmount');
+    const has = !!(st.data || p || dr.corrections.length || dr.conflicts.length || anyForm);
+    if(rs){ rs.textContent = has ? 'Draft data present' : 'Empty draft'; rs.className = has?'tag gold':'tag purple'; }
+    const pat=[['Name',fv('patientName')],['UHID',fv('uhid')],['IP no.',fv('ipNumber')],
+      ['Age/Sex',[fv('patientAge'),fv('patientSex')].filter(Boolean).join(' · ')],['DOA',fv('doa')],['DOD',fv('dod')]].filter(x=>x[1]);
+    rp.innerHTML = pat.length ? pat.map(x=>'<div><b>'+esc(x[0])+'</b>: '+esc(x[1])+'</div>').join('')+srcTag : '—';
+    const fin=[['Service amount',fv('serviceAmount')],['Total payable',fv('totalPayable')],
+      ['Authorization',fv('authorizationAmount')],['Deposit total',fv('depositTotal')],
+      ['To Pay total',fv('toPayTotal')],['Net payable',fv('netPayable')]].filter(x=>x[1]);
+    rf.innerHTML = fin.length ? fin.map(x=>'<div><b>'+esc(x[0])+'</b>: '+esc(x[1])+'</div>').join('')+srcTag : '—';
+    if(p){
+      const tot=effPortalTotal();
+      const ta=$('portalPaste');
+      rpo.innerHTML = '<div><b>Raw text</b>: retained verbatim ('+String(ta?String(ta.value).length:0)+' chars)</div>'+
+        '<div><b>Parsed rows</b>: '+((p.rows||[]).length)+' <span class="rev-src portal">portal paste</span></div>'+
+        '<div><b>Row total</b>: '+(tot!=null?fmtMoney(tot):'—')+'</div>'+
+        '<div><b>Unrecognized lines</b>: '+(p.unrecognized||[]).length+' retained</div>'+
+        '<div><b>Corrections</b>: '+corrs.length+' (recorded separately)</div>'+
+        '<div><b>Scalar mappings</b>: '+(p.mapping_status==='awaiting_sample'?'awaiting real portal sample':'mapped')+'</div>';
+    } else rpo.innerHTML='— no portal paste parsed —';
+    rd.innerHTML = (st.data && st.data.stats)
+      ? '<div><b>'+esc(String(st.data.stats.department_count))+'</b> departments · <b>'+esc(String(st.data.stats.item_count))+'</b> items</div>'+
+        '<div>'+esc(String((st.data.source&&st.data.source.filename)||''))+' <span class="rev-src">hospital PDF</span></div>'
+      : '—';
+    const issues=[];
+    if(st.data && st.data.warnings){
+      st.data.warnings.filter(w=>w.severity==='warning'||w.severity==='error').forEach(w=>{
+        issues.push('<div class="rev-issue"><b>'+esc(w.code)+'</b>'+(w.page?' · p.'+esc(String(w.page)):'')+' — '+esc(w.message)+'</div>');
+      });
+    }
+    (dr.conflicts||[]).forEach(c=>{
+      if(c.status==='reviewed'){
+        issues.push('<div class="rev-issue ok"><b>'+esc(c.key)+'</b> reviewed — portal '+esc(c.portal_value)+' vs hospital '+esc(c.hospital_value)+
+          (c.resolution&&c.resolution.value?' · note: '+esc(c.resolution.value):'')+'</div>');
+      } else {
+        issues.push('<div class="rev-issue"><b>Source conflict:</b> '+esc(c.label)+' — portal <b>'+esc(c.portal_value)+'</b> ('+esc(c.portal_source)+
+          ') vs hospital <b>'+esc(c.hospital_value)+'</b> ('+esc(c.hospital_source)+
+          ')<div style="margin-top:5px;display:flex;gap:6px;flex-wrap:wrap"><input data-conflict-input="'+esc(c.key)+
+          '" placeholder="Review note / accepted value" style="flex:1;min-width:150px;font:9.5px var(--mono);padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:#fff">'+
+          '<button class="btn small" data-resolve-conflict="'+esc(c.key)+'">Record review</button></div></div>');
+      }
+    });
+    if(p){
+      const unrec=(p.unrecognized||[]).length;
+      const revRows=(p.rows||[]).filter(r=>r.review).length;
+      if(unrec||revRows){
+        issues.push('<div class="rev-issue"><b>Portal review:</b> '+unrec+' unrecognized line(s) retained verbatim · '+revRows+
+          ' row(s) flagged unvalidated (heuristic parser, no real portal sample yet)</div>');
+      }
+    }
+    if(dr.corrections.length){
+      issues.push('<div class="rev-issue"><b>Correction history ('+dr.corrections.length+'): </b>'+
+        dr.corrections.map(c=>esc(String(c.field)+': '+(c.original==null?'—':c.original)+' → '+(c.value==null?'—':c.value))).join(' · ')+'</div>');
+    }
+    if(corrs.length){
+      issues.push('<div class="rev-issue"><b>Portal corrections ('+corrs.length+'): </b>'+
+        corrs.map(c=>esc(c.target+': '+(c.original==null?'—':c.original)+' → '+c.value)).join(' · ')+'</div>');
+    }
+    ri.innerHTML = issues.length ? issues.join('') :
+      '<div class="rev-issue ok">No unresolved discrepancies detected in the current draft state.</div>';
+  }
+
+  async function openClaim(claimId){
+    if(scheme!=='cghs'){ return; }   // Open is only offered for CGHS drafts
+    try{
+      const r=await fetch('api/claims/cghs/'+encodeURIComponent(claimId),{headers:{'Accept':'application/json'}});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok || !d.claim){ toast('Could not open claim: '+(d.error||('HTTP '+r.status))); return; }
+      const c=d.claim;
+      // 1) hospital extraction goes through the normal pipeline
+      if(c.extraction) applyExtraction('cghs', c.extraction);
+      // 2) saved claim values are overlaid — the saved claim wins visually,
+      //    the extraction originals are already tracked for corrections
+      const put=(id,v)=>{const n=$(id); if(n && v!=null && String(v)!=='') n.value=String(v);};
+      if(c.patient){
+        put('patientName',c.patient.patient_name); put('uhid',c.patient.uhid);
+        put('ipNumber',c.patient.ip_number); put('patientAge',c.patient.age);
+        put('patientSex',c.patient.sex); put('doa',c.patient.doa);
+        put('dod',c.patient.dod); put('attenderName',c.patient.attender_name);
+        put('relation',c.patient.relation);
+        put('address',c.patient.address&&c.patient.address.full);
+        put('contact',c.patient.contact);
+      }
+      if(c.bill){
+        put('billNumber',c.bill.bill_number); put('billTo',c.bill.bill_to);
+        put('serviceDate',c.bill.service_date); put('ward',c.bill.ward);
+        put('admissionDate',c.bill.admission_date); put('dischargeDate',c.bill.discharge_date);
+      }
+      if(c.finance){
+        put('serviceAmount',c.finance.service_amount); put('totalPayable',c.finance.total_payable);
+        put('authorizationAmount',c.finance.authorization_amount); put('depositTotal',c.finance.deposit_total);
+        put('toPayTotal',c.finance.to_pay_total); put('netPayable',c.finance.net_payable);
+        put('patientPayable',c.finance.patient_payable); put('payerPayable',c.finance.payer_payable);
+      }
+      // 3) portal paste: raw text byte-exact into the textarea; the stored
+      //    parsed structure is reused (no re-parse → no silent rewriting)
+      const ta=$('portalPaste');
+      if(ta && c.portal_paste && typeof c.portal_paste.raw_text==='string') ta.value=c.portal_paste.raw_text;
+      portalState.cghs.parsed = c.portal_paste||null;
+      portalState.cghs.corrections = (c.portal_paste&&c.portal_paste.corrections)||[];
+      // 4) correction history + source conflicts
+      draftState.cghs.corrections = c.corrections||[];
+      draftState.cghs.conflicts = c.source_conflicts||[];
+      renderPortalCGHS();
+      renderDraftReview();
+      /* switch to the CGHS page (same logic as the Phase 1 nav handler) */
+      document.querySelectorAll('.nav-btn').forEach(x=>
+        x.classList.toggle('active', x.getAttribute('data-page')==='cghs'));
+      ['cghs','railway','saved','settings'].forEach(p=>{
+        const pageEl=$('page-'+p); if(pageEl) pageEl.classList.toggle('active', p==='cghs');
+      });
+      toast('Opened draft '+c.claim_id+' — sources restored separately.');
+    }catch(e){ toast('Open failed: '+(e&&e.message||e)); }
+  }
+
+  /* one-shot UI wiring (ids are unique in the document) */
+  const addCorrBtn=$('addPortalCorr');
+  if(addCorrBtn) addCorrBtn.addEventListener('click', async ()=>{
+    const sel=$('portalCorrTarget'), valEl=$('portalCorrValue');
+    const target=sel?sel.value:'', value=valEl?String(valEl.value):'';
+    if(!portalState.cghs.parsed || !(portalState.cghs.parsed.rows||[]).length){ toast('Parse a paste first — no rows to correct.'); return; }
+    if(!target){ toast('Choose which field to correct.'); return; }
+    if(!value.trim()){ toast('Enter the corrected value.'); return; }
+    portalState.cghs.corrections=(portalState.cghs.corrections||[]).concat([{target, value:value.trim(), at:new Date().toISOString()}]);
+    if(valEl) valEl.value='';
+    await parsePortal();            // server reapplies and reports applied/originals
+    renderDraftReview();
+  });
+  const revIssuesEl=$('revIssues');
+  if(revIssuesEl) revIssuesEl.addEventListener('click', e=>{
+    const btn=e.target.closest('[data-resolve-conflict]'); if(!btn) return;
+    const key=btn.getAttribute('data-resolve-conflict');
+    const input=revIssuesEl.querySelector('[data-conflict-input="'+key+'"]');
+    const note=input&&input.value?String(input.value):'reviewed by user';
+    const cf=(draftState.cghs.conflicts||[]).find(c=>c.key===key);
+    draftState.cghs.corrections=(draftState.cghs.corrections||[]).concat([{
+      field:'source_conflict:'+key, original:cf?cf.portal_value:null, value:note, at:new Date().toISOString()}]);
+    toast('Review recorded — save the draft to persist it.');
+    renderDraftReview();
+  });
+  const savedListEl=$('savedList');
+  if(savedListEl) savedListEl.addEventListener('click', e=>{
+    const btn=e.target.closest('[data-open-claim]'); if(!btn) return;
+    openClaim(btn.getAttribute('data-open-claim'));
+  });
+
   /* ---- save with extraction snapshot + corrections recorded separately ----
      Exposed as GCSX.saveDraft; a tiny script after the Phase 1 block swaps
      it in (window.GCS is created by that later script). */
@@ -759,6 +1062,14 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       const wardBtn = document.querySelector('#page-'+scheme+' [data-ward].active');
       const portal = g('portalPaste');
       const st = state[scheme];
+      /* EXACT pasted text — never trimmed or rewritten (Phase 3). */
+      const portal_raw = portal ? String(portal.value) : '';
+      /* Corrections: loaded-draft history first, then live form diffs,
+         de-duplicated so reopening + re-saving never duplicates entries. */
+      const liveCorr = st ? currentCorrections(scheme).map(c=>Object.assign({at:new Date().toISOString()}, c)) : [];
+      const history = scheme==='cghs' ? (draftState.cghs.corrections||[]) : [];
+      const seen = new Set(history.map(c=>String(c.field)+'|'+String(c.original==null?'':c.original)+'|'+String(c.value==null?'':c.value)));
+      const corrections = history.concat(liveCorr.filter(c=>!seen.has(String(c.field)+'|'+String(c.original==null?'':c.original)+'|'+String(c.value==null?'':c.value))));
       const payload = {
         scheme,
         title: pick('patient').patient_name || pick('bill').bill_number || (scheme==='cghs'?'CGHS draft':'Railway draft'),
@@ -766,17 +1077,29 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         patient: pick('patient'),
         bill: pick('bill'),
         finance: pick('finance'),
-        portal_raw: portal ? String(portal.value||'').trim() : '',
+        portal_raw,
+        portal_corrections: scheme==='cghs' ? (portalState.cghs.corrections||[]) : [],
         extraction: st ? st.data : null,
-        corrections: st ? currentCorrections(scheme).map(c=>Object.assign({at:new Date().toISOString()}, c)) : []
+        corrections
       };
       const res = await fetch('api/claims',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       const data = await res.json().catch(()=>({}));
       if(!res.ok || !data.saved){ toast('Save failed: '+(data.error||('HTTP '+res.statusText))); return; }
-      toast('Draft saved locally · '+String(data.scheme).toUpperCase()+' · '+data.claim_id+(payload.corrections.length?' · '+payload.corrections.length+' correction(s) recorded':''));
+      let extra = payload.corrections.length?' · '+payload.corrections.length+' correction(s) recorded':'';
+      if(scheme==='cghs'){
+        draftState.cghs.conflicts = data.source_conflicts||[];
+        const open = draftState.cghs.conflicts.filter(c=>c.status==='open').length;
+        if(open) extra += ' · '+open+' source conflict(s) flagged';
+        renderDraftReview();
+      }
+      toast('Draft saved locally · '+String(data.scheme).toUpperCase()+' · '+data.claim_id+extra);
       window.GCS && window.GCS.refreshSaved && window.GCS.refreshSaved();
     }catch(err){ toast('Save failed: '+(err&&err.message||err)); }
   };
+  window.GCSX.parsePortal = parsePortal;
+  window.GCSX.renderDraftReview = renderDraftReview;
+  window.GCSX.resetPortal = resetPortal;
+  window.GCSX.openClaim = openClaim;
 })();
 </script>
 <script>
@@ -840,7 +1163,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
           list.innerHTML=all.map(c=>{
             const tag=c.scheme==='railway'?'<span class="tag purple">Railway</span>':'<span class="tag gold">CGHS</span>';
             const bits=[c.patient_name,c.bill_number].filter(Boolean).join(' · ')||'(untitled draft)';
-            return '<div class="saved-row"><div><strong>'+esc(bits)+'</strong><small>'+esc(c.claim_id)+' · updated '+esc(c.updated_at||'—')+' · '+esc(c.status||'draft')+'</small></div><div>'+tag+'</div></div>';
+            const openBtn = c.scheme==='cghs' ? ' <button class="btn small open-claim-btn" data-open-claim="'+esc(c.claim_id)+'">Open</button>' : '';
+            return '<div class="saved-row"><div><strong>'+esc(bits)+'</strong><small>'+esc(c.claim_id)+' · updated '+esc(c.updated_at||'—')+' · '+esc(c.status||'draft')+'</small></div><div>'+tag+openBtn+'</div></div>';
           }).join('');
         }
       }

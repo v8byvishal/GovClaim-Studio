@@ -131,8 +131,21 @@ def build_claim(payload: dict) -> ClaimDocument:
 
     raw_portal = payload.get("portal_raw")
     if raw_portal:
+        if not isinstance(raw_portal, str):
+            raise ValueError("portal_raw must be a string")
+        # Exact raw retention — never trimmed or rewritten. The parse is
+        # performed server-side with the same conservative parser the
+        # preview endpoint uses (Phase 3).
+        from .portal import apply_portal_corrections, parse_portal
+        parsed = parse_portal(raw_portal)
+        portal_corrections = payload.get("portal_corrections")
+        if portal_corrections is not None:
+            if not isinstance(portal_corrections, list):
+                raise ValueError("portal_corrections must be a list")
+            parsed = apply_portal_corrections(
+                parsed, [c for c in portal_corrections if isinstance(c, dict)])
         claim.portal_paste = PortalClaimPaste(
-            scheme=scheme, raw_text=str(raw_portal), parse_status="not_parsed"
+            scheme=scheme, raw_text=raw_portal, **parsed
         )
 
     extraction = payload.get("extraction")
@@ -145,6 +158,10 @@ def build_claim(payload: dict) -> ClaimDocument:
         if not isinstance(corrections, list):
             raise ValueError("corrections must be a list")
         claim.corrections = [c for c in corrections if isinstance(c, dict)]
+
+    # Phase 3: flag portal-vs-hospital mismatches (both sources preserved).
+    from .portal import detect_conflicts
+    claim.source_conflicts = detect_conflicts(claim)
 
     claim.rate_catalogue_status = (
         "imported_base_column_pending" if scheme == "cghs" else "pending_catalogue"
@@ -242,9 +259,15 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/extract":
             self._handle_extract()
             return
-        if route != "/api/claims":
-            self._send_json({"error": "not found"}, 404)
+        if route == "/api/portal/parse":
+            self._handle_portal_parse()
             return
+        if route == "/api/claims":
+            self._handle_claim_save()
+            return
+        self._send_json({"error": "not found"}, 404)
+
+    def _handle_claim_save(self) -> None:
         try:
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0 or length > 5_000_000:
@@ -260,12 +283,52 @@ class Handler(BaseHTTPRequestHandler):
                 "scheme": claim.scheme,
                 "status": claim.status,
                 "file": str(path.name),
+                "source_conflicts": claim.source_conflicts,
             }, 201)
         except (ValueError, InvalidOperation, RateCatalogueError, json.JSONDecodeError) as exc:
             self._send_json({"saved": False, "error": str(exc)}, 400)
         except Exception as exc:  # honest failure, never a fake success
             self._send_json({"saved": False, "error": f"save failed: {exc}"}, 500)
 
+
+    def _handle_portal_parse(self) -> None:
+        """POST /api/portal/parse — conservative portal preview parse.
+
+        Body: {"text": str, "portal_corrections": [ ... ] (optional)}.
+        Returns the evidenced parse (rows + line evidence + unrecognized
+        lines) with corrections applied for preview. Scalar field mappings
+        are reported as awaiting a real sample — none are invented.
+        """
+        from .portal import apply_portal_corrections, parse_portal
+
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 1_000_000:
+                # drain the body first so the client is not reset mid-send,
+                # then answer with an explicit 413 (not a generic 400)
+                self.rfile.read(length)
+                self._send_json({"error": "text too large (1 MB max)"}, 413)
+                return
+            if length <= 0:
+                raise ValueError("missing body")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("body must be a JSON object")
+            text = payload.get("text")
+            if not isinstance(text, str):
+                raise ValueError("missing 'text' (string)")
+            parsed = parse_portal(text)
+            corrections = payload.get("portal_corrections")
+            if corrections is not None:
+                if not isinstance(corrections, list):
+                    raise ValueError("portal_corrections must be a list")
+                parsed = apply_portal_corrections(
+                    parsed, [c for c in corrections if isinstance(c, dict)])
+            self._send_json(parsed, 200)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:  # honest failure, never a fake success
+            self._send_json({"error": f"parse failed: {exc}"}, 500)
 
     def _handle_extract(self) -> None:
         """POST /api/extract — run Phase 2 extraction on an uploaded PDF.
