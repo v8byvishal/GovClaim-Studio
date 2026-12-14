@@ -3,5 +3,9 @@
 # cryptography: AES-256-GCM encryption of saved claim records at rest
 #   (Phase 2.1). Key protection on Windows uses OS DPAPI via the standard
 #   library ctypes — no extra dependency, no admin rights.
+# fpdf2: A4 claim draft PDF generation (Phase 8) with DejaVu TTF fonts
+#   for full Unicode (rupee sign) — system font files under
+#   /usr/share/fonts/truetype/dejavu/ (e.g. package fonts-dejavu-core).
 pdfplumber>=0.11
 cryptography>=42
+fpdf2>=2.9

@@ -269,7 +269,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <div class="review-bar"><div><strong>Backend integration pending</strong><span>PDF extraction, rate matching, reconciliation and final document rendering are the next implementation tasks.</span></div><span class="tag gold">UI starter</span></div>
         </section>
 
-        <div class="bottom-actions"><div><strong>CGHS claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small></div><div class="btn-row"><button class="btn" id="previewClaim">Preview layout</button><button class="btn" id="saveDraft">Save draft</button><button class="btn primary gold" id="generateClaim" disabled title="Connect the final PDF backend first">Generate final PDF</button></div></div>
+        <div class="bottom-actions"><div><strong>CGHS claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="pdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="previewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="saveDraft">Save draft</button><button class="btn primary gold" id="generateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Claim PDF</button></div></div>
       </section>
 
       <section class="page" id="page-railway">
@@ -399,7 +399,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <div id="rwMatchView" style="margin-top:9px"></div>
         </section>
 
-        <div class="bottom-actions"><div><strong>Railway claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small></div><div class="btn-row"><button class="btn" id="rwPreviewClaim">Preview layout</button><button class="btn" id="rwSaveDraft">Save draft</button><button class="btn primary gold" id="rwGenerateClaim" disabled title="Connect the final PDF backend first">Generate final PDF</button></div></div>
+        <div class="bottom-actions"><div><strong>Railway claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="rwPdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="rwPreviewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="rwSaveDraft">Save draft</button><button class="btn primary gold" id="rwGenerateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Claim PDF</button></div></div>
       </section>
 
       <section class="page" id="page-saved">
@@ -418,8 +418,9 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
   </div>
 </div>
 
-<div class="modal" id="previewModal" role="dialog" aria-modal="true" aria-labelledby="previewHeading">
-  <div class="modal-panel"><div class="modal-head"><strong id="previewHeading">Government claim layout preview</strong><button class="btn small" id="closePreview">Close</button></div><div class="modal-body"><div class="preview-paper"><h2>GOVERNMENT HEALTH SCHEME — CLAIM BILL</h2><p id="previewScheme" style="text-align:center;font-size:10px;color:#777">CGHS claim</p><p style="text-align:center;color:#777">Preview layout only · final data will be populated by the connected backend</p><hr><div id="previewPatient">Patient: — &nbsp; IP No.: — &nbsp; Bill No.: —</div><hr><strong>Main claim body</strong><p>Scheme portal/claim-pasted data will appear here.</p><strong>Hospital bill financial summary</strong><div id="previewFinance" style="margin:7px 0 15px"></div><strong>Department annexures</strong><p>IP Pharmacy · OP Pharmacy · OT Pharmacy · Cathlab Consumables · OT Consumables · Ward Consumables</p><strong>Reconciliation</strong><p>Hospital bill total: — &nbsp; Portal claim total: —</p><p style="margin-top:25px">This is a visual preview only. It is not a generated or certified claim PDF.</p></div></div></div>
+<!-- Phase 8: the fake layout-preview modal was replaced by the real
+     draft-preview and finalize actions wired to
+     /api/claims/<scheme>/<id>/pdf/preview and /pdf/finalize. -->
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -610,20 +611,50 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
       el(scheme,'pdfMeta').hidden=true;el(scheme,'portalPreview').style.display='none';el(scheme,'portalTotal').textContent='—';
       el(scheme,'pdfTitle').textContent='Choose or drop a hospital PDF';el(scheme,'pdfStatus').textContent='No file selected';toast('New blank claim workspace ready.');
     });
-    el(scheme,'previewClaim').addEventListener('click',()=>{
-      const patient=el(scheme,'patientName').value||'—',ip=el(scheme,'ipNumber').value||'—',bill=el(scheme,'billNumber').value||'—';
-      $('previewHeading').textContent=labels[scheme]+' — preview layout';
-      $('previewPatient').textContent=`Patient: ${patient}   IP No.: ${ip}   Bill No.: ${bill}`;
-      $('previewScheme').textContent=scheme.toUpperCase()+' claim';
-      const footer=['Service Amount','Total Discount','After Discount','Bill of Supply','Tax Invoice','Total Payable','Authorization Amount','Deposit Cash','Deposit NonCash','Deposit Total','To Pay Cash','To Pay NonCash','To Pay Total','Refund','Net Payable'];
-      const ids=['serviceAmount','totalDiscount','afterDiscount','billOfSupply','taxInvoice','totalPayable','authorizationAmount','depositCash','depositNonCash','depositTotal','toPayCash','toPayNonCash','toPayTotal','toBeRefunded','netPayable'];
-      $('previewFinance').innerHTML=footer.map((label,i)=>`<div style="display:flex;justify-content:space-between;border-bottom:1px solid #eee;padding:4px 0"><span>${label}</span><strong>${escapeHtml(el(scheme,ids[i]).value||'—')}</strong></div>`).join('');
-      $('previewModal').classList.add('show');
+    el(scheme,'previewClaim').addEventListener('click',async()=>{
+      if(!window.GCSX||!window.GCSX.api||!window.GCSX.claimIdFor){toast('PDF service not ready yet.');return;}
+      const cid=window.GCSX.claimIdFor(scheme);
+      if(!cid){toast('Save the draft first, then preview the draft PDF.');return;}
+      const fb=el(scheme,'pdfFeedback');
+      try{
+        fb.textContent='Generating draft PDF preview…';
+        const res=await window.GCSX.api('api/claims/'+scheme+'/'+encodeURIComponent(cid)+'/pdf/preview');
+        openPdfB64(res.pdf_base64,res.filename,false);
+        fb.textContent='Preview ready · '+res.filename+' · '+(res.banner||'DRAFT')+' · '+res.pages+' page(s)';
+        toast('Draft PDF preview opened — '+res.filename);
+      }catch(e){fb.textContent='Preview failed: '+e.message;toast('Preview failed: '+e.message);}
     });
-    el(scheme,'generateClaim').addEventListener('click',()=>toast('Connect the final PDF rendering backend before enabling this action.'));
+    el(scheme,'generateClaim').addEventListener('click',async()=>{
+      if(!window.GCSX||!window.GCSX.claimIdFor){toast('PDF service not ready yet.');return;}
+      const cid=window.GCSX.claimIdFor(scheme);
+      if(!cid){toast('Save the draft first, then run finalization checks.');return;}
+      const fb=el(scheme,'pdfFeedback');
+      try{
+        fb.textContent='Running finalization checks against the saved claim…';
+        const r=await fetch('api/claims/'+scheme+'/'+encodeURIComponent(cid)+'/pdf/finalize',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:'{}'});
+        const d=await r.json().catch(()=>({}));
+        if(!r.ok){
+          const reasons=(d.blocking||[]).map((b,i)=>(i+1)+'. '+b.message);
+          fb.innerHTML='<strong style="color:#a33">Finalization blocked — '+reasons.length+' reason(s)</strong><br>'+reasons.map(escapeHtml).join('<br>');
+          toast('Finalization blocked — '+reasons.length+' reason(s) listed.');
+          return;
+        }
+        openPdfB64(d.pdf_base64,d.filename,true);
+        const notices=(d.notices||[]).map(n=>n.message);
+        fb.innerHTML='Draft finalized for review · '+escapeHtml(d.filename)+' · submission_ready: no'+(notices.length?'<br>'+notices.map(escapeHtml).join('<br>'):'');
+        toast('Draft claim PDF generated — not an official submission.');
+      }catch(e){fb.textContent='Finalize failed: '+e.message;toast('Finalize failed: '+e.message);}
+    });
   }
-  $('closePreview').addEventListener('click',()=>$('previewModal').classList.remove('show'));
-  $('previewModal').addEventListener('click',e=>{if(e.target===$('previewModal'))$('previewModal').classList.remove('show');});
+  function openPdfB64(b64,filename,download){
+    try{
+      const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+      const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+      if(download){const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();}
+      else{window.open(url,'_blank');}
+      setTimeout(()=>URL.revokeObjectURL(url),120000);
+    }catch(e){toast('Could not open the PDF: '+e.message);}
+  }
 })();
 </script>
 <style>
@@ -2321,6 +2352,10 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   window.GCSX.updateRwCatalogueStatus = updateRwCatalogueStatus;
   window.GCSX.resetPortal = resetPortal;
   window.GCSX.openClaim = openClaim;
+  window.GCSX.claimIdFor = function(scheme){
+    return scheme === 'cghs' ? (rateState.claimId || dupState.claimId || null)
+                             : (rwState.claimId || null);
+  };
   window.GCSX.analyzeDuplicates = analyzeDuplicates;
   window.GCSX.analyzeRates = analyzeRates;
   window.GCSX.renderXw = renderXw;

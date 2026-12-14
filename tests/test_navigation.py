@@ -39,12 +39,22 @@ def test_navigation_wiring_present():
     assert 'data-jump="cghs"' in html
 
 
-def test_generate_claim_disabled_on_both_schemes():
+def test_generate_claim_enabled_on_both_schemes():
+    """Phase 8: Finalize Claim PDF is a real, enabled action on both
+    scheme screens (the element ids stay exactly as Phase 1 named them)."""
     html = _html()
     for btn_id in ("generateClaim", "rwGenerateClaim"):
-        match = re.search(rf'<button[^>]*id="{btn_id}"[^>]*>', html)
+        match = re.search(rf'<button[^>]*id="{btn_id}"[^>]*>([^<]*)', html)
         assert match, f"missing {btn_id}"
-        assert "disabled" in match.group(0), f"{btn_id} must stay disabled in Phase 1"
+        assert "disabled" not in match.group(0), \
+            f"{btn_id} must be enabled now that the PDF backend exists"
+        assert match.group(1).strip() == "Finalize Claim PDF", match.group(1)
+    # both draft actions exist per scheme
+    assert html.count("Preview Draft PDF") == 2
+    assert html.count("Finalize Claim PDF") == 2
+    # endpoints wired
+    assert "/pdf/preview" in html
+    assert "/pdf/finalize" in html
 
 
 def test_no_placeholder_save_toasts():

@@ -118,8 +118,11 @@ def test_ui_is_wired_to_extraction_service():
     # dynamic department tabs + evidence column
     assert "data-xdept" in html
     assert "source_page" in html
-    # claim generation stays disabled
-    assert "Connect the final PDF rendering backend" in html
+    # Phase 8: draft PDF generation is wired to the real endpoints
+    assert "Connect the final PDF rendering backend" not in html
+    assert "/pdf/preview" in html
+    assert "/pdf/finalize" in html
+    assert "Preview Draft PDF" in html
     # Phase 1 navigation and save wiring preserved
     assert 'id="page-cghs"' in html
     assert "GCS.saveDraft" in html

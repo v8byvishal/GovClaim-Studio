@@ -321,6 +321,12 @@ class Handler(BaseHTTPRequestHandler):
                 except (ValueError, FileNotFoundError) as exc:
                     self._send_json({"error": str(exc)}, 404)
                 return
+            if (len(parts) == 7 and parts[5] == "pdf"
+                    and parts[6] == "preview"):
+                # Phase 8: Preview Draft PDF — always available, clearly
+                # marked draft, may carry warnings.
+                self._handle_claim_pdf(parts[3], parts[4], finalize=False)
+                return
         self._send_json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
@@ -357,6 +363,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if len(parts) == 6 and parts[5] == "rates":
                 self._handle_claim_rates(parts[3], parts[4])
+                return
+            if (len(parts) == 7 and parts[5] == "pdf"
+                    and parts[6] == "finalize"):
+                # Phase 8: Finalize Claim PDF — blocked with explicit
+                # reasons while critical review items remain unresolved.
+                self._handle_claim_pdf(parts[3], parts[4], finalize=True)
                 return
             if len(parts) == 7 and parts[5] == "crosswalk":
                 if parts[6] == "import":
@@ -408,6 +420,68 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # honest failure, never a fake success
             self._send_json({"saved": False, "error": f"save failed: {exc}"}, 500)
 
+
+    def _handle_claim_pdf(self, scheme: str, claim_id: str,
+                          finalize: bool) -> None:
+        """GET  /api/claims/<scheme>/<id>/pdf/preview  → draft PDF (JSON)
+        POST /api/claims/<scheme>/<id>/pdf/finalize   → gated draft PDF
+
+        Both return base64 PDF bytes with explicit draft metadata. The
+        finalize route returns 409 with every blocking reason when
+        critical review items are unresolved, and NEVER reports
+        submission_ready=true (no official template exists to verify).
+        """
+        import base64
+
+        from .pdfgen import (build_claim_pdf, document_meta,
+                             prepare_analyses, validate_finalize)
+
+        try:
+            claim = self.ctx.store.load(scheme, claim_id)
+        except ClaimCipherError as exc:
+            self._send_json({"error": str(exc)}, 500)
+            return
+        except (ValueError, FileNotFoundError) as exc:
+            self._send_json({"error": str(exc)}, 404)
+            return
+
+        catalogue = (self.ctx.railway_catalogue if scheme == "railway"
+                     else self.ctx.cghs_catalogue)
+        payload = claim.to_dict()
+        try:
+            prepared = prepare_analyses(payload, catalogue=catalogue)
+            validation = validate_finalize(payload, prepared)
+            prepared["validation"] = validation
+            if finalize and validation["blocking"]:
+                self._send_json({
+                    "finalized": False,
+                    "submission_ready": False,
+                    "error": (f"Finalization blocked \u2014 "
+                              f"{len(validation['blocking'])} blocking "
+                              "reason(s)"),
+                    "blocking": validation["blocking"],
+                    "notices": validation["notices"],
+                }, 409)
+                return
+            mode = "finalize" if finalize else "preview"
+            data, pages = build_claim_pdf(payload, prepared, mode=mode)
+            meta = document_meta(payload, mode)
+            self._send_json({
+                "finalized": bool(finalize),
+                # Draft document only — an official template was never
+                # supplied, so this can never claim verified status.
+                "submission_ready": False,
+                "pdf_base64": base64.b64encode(data).decode("ascii"),
+                "filename": meta["filename"],
+                "banner": meta["banner"],
+                "mode": mode,
+                "pages": pages,
+                "notices": validation["notices"],
+                "warnings": validation["warnings"],
+                "blocking": [],
+            })
+        except Exception as exc:  # honest failure, never a fake success
+            self._send_json({"error": f"PDF generation failed: {exc}"}, 500)
 
     def _handle_portal_parse(self) -> None:
         """POST /api/portal/parse — conservative portal preview parse.

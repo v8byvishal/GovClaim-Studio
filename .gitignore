@@ -15,3 +15,6 @@ data/claims/*
 # Patient-specific audit report — private workspace only, never distributed
 PROJECT_INPUT_AUDIT.md
 data/catalogue/railway_rates.json
+
+# Phase 8 — generated sample draft PDFs and visual renders (workspace-only)
+output/
