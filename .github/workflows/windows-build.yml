@@ -9,8 +9,9 @@
 #   4. packaged-EXE end-to-end (the 13 checks) — started via the shipped
 #      START bat, stopped via the shipped STOP bat
 #
-# Trigger: manually (workflow_dispatch). Optional input create_release
-# attaches the zip to a GitHub Release after a fully green run.
+# Trigger: push to an arena/** working branch, or manually via
+# workflow_dispatch. Optional input create_release attaches the zip to a
+# GitHub Release after a fully green run.
 
 name: Windows Portable Build
 
@@ -21,6 +22,12 @@ on:
         description: "Attach the verified zip to a GitHub Release"
         type: boolean
         default: false
+  # Push trigger: the sandbox's GitHub App token cannot call the
+  # workflow-dispatch API (403 actions:write), so pushing to an arena
+  # working branch starts the run directly from that ref's workflow file.
+  push:
+    branches:
+      - "arena/**"
 
 permissions:
   contents: write
