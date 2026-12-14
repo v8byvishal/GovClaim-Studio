@@ -269,7 +269,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <div class="review-bar"><div><strong>Backend integration pending</strong><span>PDF extraction, rate matching, reconciliation and final document rendering are the next implementation tasks.</span></div><span class="tag gold">UI starter</span></div>
         </section>
 
-        <div class="bottom-actions"><div><strong>CGHS claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="pdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="previewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="saveDraft">Save draft</button><button class="btn primary gold" id="generateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Claim PDF</button></div></div>
+        <div class="bottom-actions"><div><strong>CGHS claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="pdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="previewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="saveDraft">Save draft</button><button class="btn primary gold" id="generateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Draft PDF</button></div></div>
       </section>
 
       <section class="page" id="page-railway">
@@ -399,7 +399,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <div id="rwMatchView" style="margin-top:9px"></div>
         </section>
 
-        <div class="bottom-actions"><div><strong>Railway claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="rwPdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="rwPreviewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="rwSaveDraft">Save draft</button><button class="btn primary gold" id="rwGenerateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Claim PDF</button></div></div>
+        <div class="bottom-actions"><div><strong>Railway claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="rwPdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="rwPreviewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="rwSaveDraft">Save draft</button><button class="btn primary gold" id="rwGenerateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Draft PDF</button></div></div>
       </section>
 
       <section class="page" id="page-saved">
@@ -411,7 +411,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
         <div class="page-head"><div><div class="eyebrow">Application setup</div><h1>Settings</h1><p>Only the settings needed for hospital bill generation.</p></div></div>
         <div class="settings-grid">
           <section class="card"><div class="card-head"><div><div class="card-title">Hospital profile</div><div class="card-desc">Used in the generated claim PDF.</div></div></div><div class="field" style="margin-bottom:9px"><label>Hospital name</label><input placeholder="Hospital name"></div><div class="field"><label>Hospital address</label><input placeholder="Hospital address"></div><div class="field" style="margin-top:9px"><label>Empanelment reference</label><input placeholder="Reference number"></div></section>
-          <section class="card"><div class="card-head"><div><div class="card-title">PDF print settings</div><div class="card-desc">A4 page layout and letterhead spacing.</div></div></div><div class="setting-line"><div><strong>Page size</strong><small>Final claim PDF</small></div><span class="tag">A4</span></div><div class="setting-line"><div><strong>Orientation</strong><small>Default output</small></div><span class="tag">Portrait</span></div><div class="setting-line"><div><strong>PDF renderer</strong><small>Connected in backend phase</small></div><span class="tag gold">Pending</span></div></section>
+          <section class="card"><div class="card-head"><div><div class="card-title">PDF print settings</div><div class="card-desc">A4 page layout and letterhead spacing.</div></div></div><div class="setting-line"><div><strong>Page size</strong><small>Final claim PDF</small></div><span class="tag">A4</span></div><div class="setting-line"><div><strong>Orientation</strong><small>Default output</small></div><span class="tag">Portrait</span></div><div class="setting-line"><div><strong>PDF renderer</strong><small>A4 draft renderer (fpdf2)</small></div><span class="tag green">Draft ready</span></div></section>
         </div>
       </section>
     </main>
@@ -599,7 +599,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
 
     pageEl(scheme).querySelectorAll('[data-dept]').forEach(btn=>btn.addEventListener('click',()=>{
       pageEl(scheme).querySelectorAll('[data-dept]').forEach(x=>x.classList.toggle('active',x===btn));
-      el(scheme,'deptRows').innerHTML='<tr><td class="empty-cell" colspan="8">Department extraction backend is not connected yet.</td></tr>';
+      el(scheme,'deptRows').innerHTML='<tr><td class="empty-cell" colspan="8">No extraction loaded yet — upload a hospital PDF to populate this department.</td></tr>';
     }));
 
     el(scheme,'saveClaimBtn').addEventListener('click',()=>window.GCS&&window.GCS.saveDraft(scheme));
@@ -2117,7 +2117,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       const corrections = history.concat(liveCorr.filter(c=>!seen.has(String(c.field)+'|'+String(c.original==null?'':c.original)+'|'+String(c.value==null?'':c.value))));
       const payload = {
         scheme,
-        title: pick('patient').patient_name || pick('bill').bill_number || (scheme==='cghs'?'CGHS draft':'Railway draft'),
+        /* Phase 9: claim names never expose patient identifiers. */
+        title: (scheme==='cghs'?'CGHS draft':'Railway draft'),
         ward_category: wardBtn ? wardBtn.getAttribute('data-ward') : 'semi',
         patient: pick('patient'),
         bill: pick('bill'),
@@ -2390,7 +2391,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     const wardBtn=document.querySelector('#page-'+scheme+' [data-ward].active');
     const ward=wardBtn?wardBtn.getAttribute('data-ward'):'semi';
     const patient=pick(m.patient), bill=pick(m.bill), finance=pick(m.finance);
-    const title=patient.patient_name||bill.bill_number||(scheme==='cghs'?'CGHS draft':'Railway draft');
+    /* Phase 9: claim names never expose patient identifiers. */
+    const title=scheme==='cghs'?'CGHS draft':'Railway draft';
     return {scheme, title, ward_category:ward, patient, bill, finance, portal_raw:val(m.portal)};
   }
   async function saveDraft(scheme){
@@ -2422,7 +2424,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         }else{
           list.innerHTML=all.map(c=>{
             const tag=c.scheme==='railway'?'<span class="tag purple">Railway</span>':'<span class="tag gold">CGHS</span>';
-            const bits=[c.patient_name,c.bill_number].filter(Boolean).join(' · ')||'(untitled draft)';
+            const bits=c.title||'(untitled draft)';
             const openBtn = ' <button class="btn small open-claim-btn" data-open-claim="'+esc(c.claim_id)+'" data-scheme="'+esc(c.scheme||'cghs')+'">Open</button>';
             return '<div class="saved-row"><div><strong>'+esc(bits)+'</strong><small>'+esc(c.claim_id)+' · updated '+esc(c.updated_at||'—')+' · '+esc(c.status||'draft')+'</small></div><div>'+tag+openBtn+'</div></div>';
           }).join('');

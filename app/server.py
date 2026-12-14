@@ -366,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if (len(parts) == 7 and parts[5] == "pdf"
                     and parts[6] == "finalize"):
-                # Phase 8: Finalize Claim PDF — blocked with explicit
+                # Phase 8: Finalize Draft PDF — blocked with explicit
                 # reasons while critical review items remain unresolved.
                 self._handle_claim_pdf(parts[3], parts[4], finalize=True)
                 return
