@@ -109,6 +109,11 @@ jobs:
           echo ``` >> "%GITHUB_STEP_SUMMARY%"
           exit /b %RC%
 
+      - name: Surface captured outputs as annotations (readable via API)
+        if: always()
+        run: |
+          .venv\Scripts\python.exe -c "import pathlib,glob; files=sorted(glob.glob('*_out.txt')); [print('::error::FILE '+f+' >>> '+' || '.join((lambda t: t[:25]+[' ...[truncated]... ']+t[-40:])(pathlib.Path(f).read_text(errors='replace').splitlines()))[:60000]) for f in files if pathlib.Path(f).stat().st_size>0]; print('annotation dump done, files:', files)"
+
       - name: Record build facts + checksums in the job summary
         if: always()
         run: |
