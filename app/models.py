@@ -243,6 +243,15 @@ class PortalClaimPaste:
     unparsed_lines: int = 0
     parse_status: str = "not_parsed"  # not_parsed | parsed | no_rows
     pasted_at: str = field(default_factory=_now_iso)
+    # Phase 3: evidenced, non-destructive parse of the portal paste.
+    lines: list = field(default_factory=list)   # every line: n/offset/text/status
+    fields: list = field(default_factory=list)  # scalar fields (empty until a
+                                                # real portal sample exists)
+    unrecognized: list = field(default_factory=list)  # retained verbatim
+    corrections: list = field(default_factory=list)   # user corrections,
+                                                      # separate from originals
+    row_total: Optional[str] = None              # printed-style total, paise-exact
+    mapping_status: str = "awaiting_sample"      # scalar mappings pending sample
 
     def to_dict(self) -> dict:
         return _jsonable(asdict(self))
@@ -296,11 +305,17 @@ class DuplicateReviewDecision:
     scheme: str
     candidate_id: str
     identity: dict = field(default_factory=dict)  # code, name, strength, form, pack, unit, payer_group
-    decision: str = "pending"       # pending | approved | rejected
+    decision: str = "pending"       # pending | approved | rejected | kept_separate
     decided_at: Optional[str] = None
     decided_by: str = "user"
     original_rows: list = field(default_factory=list)  # source references, preserved
     note: str = ""
+    # Phase 4: reversible merge + audit history. The merged result is a
+    # SEPARATE object linked to every source row (originals never modified);
+    # status="undone" keeps the decision visible but never re-applies it.
+    status: str = "active"          # active | undone
+    merged: Optional[dict] = None   # merged result w/ links to source rows
+    history: list = field(default_factory=list)  # [{action, at, by, note}]
 
     def to_dict(self) -> dict:
         return _jsonable(asdict(self))
@@ -345,6 +360,21 @@ class ClaimDocument:
     duplicate_decisions: list = field(default_factory=list) # list[DuplicateReviewDecision]
     reconciliation: Optional[ReconciliationResult] = None
     rate_catalogue_status: str = ""  # informational; set by scheme store
+    # Phase 2: hospital-PDF extraction snapshot (originals) + user corrections
+    # recorded separately — source values are never overwritten in place.
+    extraction: Optional[dict] = None
+    corrections: list = field(default_factory=list)         # list[dict]
+    # Phase 3: portal-vs-hospital source conflicts (both values + sources
+    # preserved; flagged for review, never merged into one value).
+    source_conflicts: list = field(default_factory=list)    # list[dict]
+    # Phase 5: manual CGHS catalogue mappings (human-approved, with full
+    # history). Plain dicts; validated against a fresh deterministic match
+    # at save time. No rate is ever auto-assigned or auto-approved.
+    rate_mappings: list = field(default_factory=list)       # list[dict]
+    # Phase 6: crosswalk CSV import audit log (batch provenance: source,
+    # date, preview summary). Server-stamped via the import endpoint;
+    # travels with the draft like rate_mappings.
+    crosswalk_imports: list = field(default_factory=list)   # list[dict]
 
     def touch(self) -> None:
         self.updated_at = _now_iso()

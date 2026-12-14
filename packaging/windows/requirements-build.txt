@@ -1,0 +1,4 @@
+# GovClaim Studio — Windows build-only dependencies (Phase 10).
+# Runtime dependencies are in requirements.txt (installed first).
+-r requirements.txt
+pyinstaller>=6.11,<7

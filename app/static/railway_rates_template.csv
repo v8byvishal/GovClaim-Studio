@@ -1,0 +1,2 @@
+code,description,speciality,example_rate_column_1,example_rate_column_2
+,EXAMPLE ROW - keep the code blank so this row is never imported; rename/extend the rate columns to match your own Railway rate list,Example Speciality,1000.00,1200.00
