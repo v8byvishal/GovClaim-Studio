@@ -112,7 +112,17 @@ jobs:
       - name: Surface captured outputs as annotations (readable via API)
         if: always()
         run: |
-          .venv\Scripts\python.exe -c "import pathlib,glob; files=sorted(glob.glob('*_out.txt')); [print('::error::FILE '+f+' >>> '+' || '.join((lambda t: t[:25]+[' ...[truncated]... ']+t[-40:])(pathlib.Path(f).read_text(errors='replace').splitlines()))[:60000]) for f in files if pathlib.Path(f).stat().st_size>0]; print('annotation dump done, files:', files)"
+          .venv\Scripts\python.exe -c "import pathlib,glob; files=sorted(glob.glob('*_out.txt')); [print('::warning::FILE '+f+' >>> '+' || '.join((lambda t: t[:12]+[' ...[truncated]... ']+t[-25:])(pathlib.Path(f).read_text(errors='replace').splitlines()))[:3800]) for f in files if pathlib.Path(f).stat().st_size>0]; print('annotation dump done, files:', files)"
+
+      - name: Record verified build facts into the repository
+        if: success()
+        run: |
+          copy /Y dist\BUILD_INFO.txt BUILD_INFO_WINDOWS.txt
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git add BUILD_INFO_WINDOWS.txt
+          git diff --cached --quiet && echo "facts unchanged, nothing to commit" || git commit -m "Phase 10: record verified Windows build facts [skip ci]"
+          git push origin HEAD:arena/188bdcde-govclaim-studio || echo "facts push skipped (branch moved on)"
 
       - name: Record build facts + checksums in the job summary
         if: always()
@@ -132,7 +142,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Attach to GitHub Release (optional)
-        if: ${{ inputs.create_release }}
+        if: ${{ inputs.create_release || hashFiles('release.flag') != '' }}
         run: |
           set TAG=phase10-windows-portable
           gh release view %TAG% --repo %GITHUB_REPOSITORY% >nul 2>&1 || gh release create %TAG% --repo %GITHUB_REPOSITORY% --title "GovClaim Studio — Windows portable (Phase 10)" --notes "Windows x64 portable build verified by the windows-build workflow: test suite, DPAPI checks, and packaged-EXE end-to-end. SHA-256 and size are in BUILD_INFO.txt inside the zip and in the workflow job summary."

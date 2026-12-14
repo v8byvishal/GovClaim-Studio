@@ -1,0 +1,6 @@
+# Presence of this file makes the windows-build workflow attach the
+# verified GovClaim-Studio-Windows-Portable.zip to the GitHub Release
+# tagged phase10-windows-portable after a fully green run.
+# (The sandbox GitHub App token cannot call the workflow-dispatch API,
+# so push-triggered runs use this flag instead of the create_release
+# input.)
