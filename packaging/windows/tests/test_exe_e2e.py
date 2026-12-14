@@ -253,12 +253,19 @@ def test_portable_exe_end_to_end():
         assert "claim_key" not in low
         assert not low.endswith(".pdf"), f"PDF shipped in zip: {n}"
         assert "/claims/" not in low and "\\claims\\" not in low
-    # shipped scripts must stay PowerShell-free
+    # shipped scripts must stay PowerShell-free (comments may MENTION
+    # PowerShell to say it is not used — only executable lines count)
     for bat in ("START_GOVCLAIM_STUDIO.bat", "STOP_GOVCLAIM_STUDIO.bat"):
         text = (STAGE / bat).read_text(encoding="utf-8", errors="replace")
-        assert "powershell" not in text.lower(), bat
-        assert "executionpolicy" not in text.lower(), bat
-        assert "python.exe" not in text.lower(), bat
+        code_lines = [
+            ln for ln in text.splitlines()
+            if ln.strip()
+            and not ln.strip().lower().startswith(("rem", "::"))]
+        code = "\n".join(code_lines).lower()
+        assert "powershell" not in code, f"{bat} invokes PowerShell"
+        assert "pwsh" not in code, f"{bat} invokes PowerShell"
+        assert "executionpolicy" not in code, bat
+        assert "python.exe" not in code, f"{bat} launches Python"
 
     try:
         # ---- 1 + 3. start via START bat; console messages ----------------
