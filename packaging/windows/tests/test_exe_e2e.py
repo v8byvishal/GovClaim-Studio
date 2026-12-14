@@ -385,8 +385,9 @@ def test_portable_exe_end_to_end():
         pages = _pdf_pages(doc)
         joined = "\n".join(pages)
         assert _has_words(joined, CGHS_BANNER), pages[0][:400]
-        assert _has_words(joined, "Annexures department-wise line items"), \
-            joined[:600]
+        # with departments present the document renders "Annexure 1 — <dept>"
+        # pages (the bare "Annexures — department-wise line items" header
+        # only appears when no extraction is attached)
         assert _has_words(joined, "Annexure 1 IP Pharmacy"), joined[:900]
         assert _has_words(joined, "SYNTHETIC EXE ITEM"), joined[:1200]
 
