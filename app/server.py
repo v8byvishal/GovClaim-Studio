@@ -159,6 +159,19 @@ def build_claim(payload: dict) -> ClaimDocument:
             raise ValueError("corrections must be a list")
         claim.corrections = [c for c in corrections if isinstance(c, dict)]
 
+    # Phase 4: duplicate review decisions + merge audit travel with the
+    # draft. Approved+active merges are re-validated against THIS
+    # extraction (rules are deterministic) — a save that would violate an
+    # identity safeguard fails loudly instead of silently dropping or
+    # re-applying a merge. History/timestamps pass through untouched.
+    duplicate_decisions = payload.get("duplicate_decisions")
+    if duplicate_decisions is not None:
+        if not isinstance(duplicate_decisions, list):
+            raise ValueError("duplicate_decisions must be a list")
+        from .duplicates import validate_decisions
+        claim.duplicate_decisions = validate_decisions(
+            claim.extraction, duplicate_decisions)
+
     # Phase 3: flag portal-vs-hospital mismatches (both sources preserved).
     from .portal import detect_conflicts
     claim.source_conflicts = detect_conflicts(claim)
@@ -262,9 +275,17 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/portal/parse":
             self._handle_portal_parse()
             return
+        if route == "/api/duplicates/analyze":
+            self._handle_duplicates_analyze()
+            return
         if route == "/api/claims":
             self._handle_claim_save()
             return
+        if route.startswith("/api/claims/"):
+            parts = route.split("/")  # ['', 'api', 'claims', scheme, id, …]
+            if len(parts) == 6 and parts[5] == "duplicates":
+                self._handle_claim_duplicates(parts[3], parts[4])
+                return
         self._send_json({"error": "not found"}, 404)
 
     def _handle_claim_save(self) -> None:
@@ -329,6 +350,202 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, 400)
         except Exception as exc:  # honest failure, never a fake success
             self._send_json({"error": f"parse failed: {exc}"}, 500)
+
+    # ------------------------------------------------------------------
+    # Phase 4 — duplicate candidates + reversible merge decisions
+    # ------------------------------------------------------------------
+    def _handle_duplicates_analyze(self) -> None:
+        """POST /api/duplicates/analyze — deterministic candidate analysis.
+
+        Body: {"extraction": <extraction snapshot dict>}. Stateless: nothing
+        is merged, stored or changed — candidates/blocks/composites only.
+        """
+        from .duplicates import analyze
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 5_000_000:
+                raise ValueError("missing or oversized body")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("body must be a JSON object")
+            extraction = payload.get("extraction")
+            if not isinstance(extraction, dict):
+                raise ValueError("extraction must be an object")
+            self._send_json(analyze(extraction), 200)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"error": f"analysis failed: {exc}"}, 500)
+
+    def _handle_claim_duplicates(self, scheme: str, claim_id: str) -> None:
+        """POST /api/claims/<scheme>/<id>/duplicates — record a review action.
+
+        Body: {"action": approve|reject|keep_separate|undo,
+               "candidate_id": str, "note"?: str,
+               "acknowledge_missing"?: bool}.
+
+        The server re-runs the deterministic analysis on the claim's own
+        extraction snapshot, so approvals can only ever apply to a group the
+        current rules allow. Timestamps and history are stamped server-side
+        inside the encrypted claim draft. Nothing merges automatically.
+        """
+        from .duplicates import analyze, build_merged, find_group
+        from .models import DuplicateReviewDecision, _now_iso
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 1_000_000:
+                raise ValueError("missing or oversized body")
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+            action = body.get("action")
+            if action not in ("approve", "reject", "keep_separate", "undo"):
+                raise ValueError(
+                    "action must be approve|reject|keep_separate|undo")
+            candidate_id = str(body.get("candidate_id") or "")
+            if not candidate_id:
+                raise ValueError("candidate_id is required")
+            note = str(body.get("note") or "")
+            ack = bool(body.get("acknowledge_missing"))
+
+            claim = self.ctx.store.load(scheme, claim_id)
+            if claim.extraction is None:
+                self._send_json(
+                    {"error": "claim has no extraction snapshot to analyse"},
+                    409)
+                return
+            group = find_group(analyze(claim.extraction), candidate_id)
+            if group is None:
+                self._send_json(
+                    {"error": "unknown candidate for this extraction"},
+                    404)
+                return
+            now = _now_iso()
+            existing = next(
+                (d for d in claim.duplicate_decisions
+                 if d.candidate_id == candidate_id), None)
+
+            def _identity(g):
+                ev = g["evidence"]
+                return {
+                    "base_name": g["base_name"],
+                    "department": g["department"],
+                    "payer_group": g["payer_group"],
+                    "strengths": ev["strengths_present"],
+                    "forms": ev["forms_present"],
+                    "units": ev["units_present"],
+                    "packs": ev["packs_present"],
+                    "confidence": g["confidence"],
+                    "missing": g["missing"],
+                }
+
+            if action == "approve":
+                if not group["mergeable"]:
+                    self._send_json({
+                        "error": "blocked by identity safeguards — "
+                                 "different rows are never merged",
+                        "reasons": group["block_reasons"],
+                    }, 409)
+                    return
+                if group["confidence"] == "review" and not ack:
+                    self._send_json({
+                        "error": "identity evidence incomplete — missing "
+                                 "strength/form/unit raises the review "
+                                 "requirement; resend with "
+                                 "acknowledge_missing=true to approve",
+                        "missing": group["missing"],
+                    }, 422)
+                    return
+                if (existing is not None
+                        and existing.decision == "approved"
+                        and existing.status == "active"):
+                    self._send_json(
+                        {"error": "already approved — undo first"}, 409)
+                    return
+                merged = build_merged(
+                    group, at=now, by="user",
+                    previous=existing.merged if existing else None)
+                event = {"action": "approve", "at": now, "by": "user",
+                         "note": note}
+                if existing is not None:
+                    existing.decision = "approved"
+                    existing.status = "active"
+                    existing.merged = merged
+                    existing.decided_at = now
+                    existing.decided_by = "user"
+                    existing.identity = _identity(group)
+                    existing.original_rows = group["rows"]
+                    if note:
+                        existing.note = note
+                    existing.history.append(event)
+                else:
+                    claim.duplicate_decisions.append(
+                        DuplicateReviewDecision(
+                            scheme=scheme, candidate_id=candidate_id,
+                            identity=_identity(group), decision="approved",
+                            decided_at=now, decided_by="user",
+                            original_rows=group["rows"], note=note,
+                            status="active", merged=merged,
+                            history=[event]))
+            elif action in ("reject", "keep_separate"):
+                decision_val = ("rejected" if action == "reject"
+                                else "kept_separate")
+                if (existing is not None
+                        and existing.decision == "approved"
+                        and existing.status == "active"):
+                    self._send_json(
+                        {"error": "an active merge exists — undo it first "
+                                  "(merges are never replaced silently)"},
+                        409)
+                    return
+                event = {"action": action, "at": now, "by": "user",
+                         "note": note}
+                if existing is not None:
+                    existing.decision = decision_val
+                    existing.status = "active"
+                    existing.merged = None
+                    existing.decided_at = now
+                    if note:
+                        existing.note = note
+                    existing.history.append(event)
+                else:
+                    claim.duplicate_decisions.append(
+                        DuplicateReviewDecision(
+                            scheme=scheme, candidate_id=candidate_id,
+                            identity=_identity(group), decision=decision_val,
+                            decided_at=now, decided_by="user",
+                            original_rows=group["rows"], note=note,
+                            history=[event]))
+            else:  # undo
+                if (existing is None or existing.decision != "approved"
+                        or existing.status != "active"):
+                    self._send_json(
+                        {"error": "no active merge to undo"}, 409)
+                    return
+                existing.status = "undone"
+                existing.decided_at = now
+                if note:
+                    existing.note = note
+                # merged stays as audit material; status=undone means it is
+                # never treated as applied again without a new approval
+                existing.history.append(
+                    {"action": "undo", "at": now, "by": "user", "note": note})
+
+            self.ctx.store.save(claim)
+            self._send_json({
+                "ok": True,
+                "claim_id": claim.claim_id,
+                "action": action,
+                "decisions": [d.to_dict() for d in claim.duplicate_decisions],
+            }, 200)
+        except FileNotFoundError as exc:
+            self._send_json({"error": f"claim not found: {exc}"}, 404)
+        except ClaimCipherError as exc:
+            self._send_json({"error": str(exc)}, 500)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"error": f"duplicate action failed: {exc}"}, 500)
 
     def _handle_extract(self) -> None:
         """POST /api/extract — run Phase 2 extraction on an uploaded PDF.

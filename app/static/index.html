@@ -187,7 +187,18 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
         <section class="card" style="margin-top:14px">
           <div class="card-head"><div><div class="eyebrow">Review & combine</div><div class="card-title">Duplicate medicine / consumable review</div><div class="card-desc">Same product and compatible specifications can be reviewed for merging. Different PMIS references alone do not prevent a candidate.</div></div><span class="tag gold">Approval required</span></div>
           <div class="duplicate-layout"><div class="dup-info"><strong>Identity comparison</strong><p>Compare item code, medicine name, ingredient, strength, form, pack and unit. Preserve original amounts and source rows.</p></div><div class="dup-info"><strong>Safe merge controls</strong><p>Side-by-side preview · approve or reject · undo · separate payer categories · original-row history.</p></div></div>
-          <div class="dup-empty" style="margin-top:10px" id="dupEmpty">Duplicate candidates will appear after the department extraction backend is connected.</div>
+          <div class="dup-toolbar" style="margin-top:10px">
+            <button class="btn small" id="dupAnalyze">Analyze duplicates</button>
+            <span class="tag" id="dupStats">Not analyzed</span>
+            <span class="helper" id="dupHint">Deterministic rules only — nothing merges automatically.</span>
+          </div>
+          <div id="dupList"></div>
+          <div id="dupCompositeWrap" style="display:none;margin-top:12px">
+            <div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Composite code lines (decomposition only)</strong><span class="tag" id="dupCompositeCount">0</span></div>
+            <div class="table-wrap"><table><thead><tr><th>Source</th><th>Original billed row</th><th>Decomposed references</th><th>Qty</th><th>Amount</th><th>Financial split</th></tr></thead><tbody id="dupComposites"></tbody></table></div>
+            <div class="helper" style="margin-top:5px">Code decomposition is never financial splitting — the original qty and amount stay single and untouched.</div>
+          </div>
+          <div class="dup-empty" style="margin-top:10px" id="dupEmpty">Extract a hospital PDF to analyze duplicate candidates.</div>
         </section>
 
         <section class="card" style="margin-top:14px">
@@ -517,6 +528,26 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
 .unc-line b{color:var(--ink);min-width:34px}
 .portal-corr-row{padding:5px 8px;border:1px dashed #d9a441;border-radius:7px;background:#fffaf0;color:#6e5100;margin-top:4px;font-size:9.5px}
 .open-claim-btn{margin-left:6px}
+/* Phase 4 — duplicate review */
+.dup-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dup-group{border:1px solid var(--line);border-radius:10px;padding:10px 11px;margin-top:10px;background:#fbfcfd}
+.dup-group-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.dup-group-head strong{font-size:11px}
+.dup-meta{font:9px/1.5 var(--mono);color:var(--muted);margin-top:4px}
+.dup-flags{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.tag.conf-high{background:#e9f7ee;color:#1d7a41;border:1px solid #cfe8d2}
+.tag.conf-review{background:#fff7e6;color:#8a5b00;border:1px solid #f0d9a8}
+.tag.conf-blocked{background:#fdecec;color:#9b2226;border:1px solid #f3c9c9}
+.dup-diffs,.dup-evidence{font-size:9.5px;line-height:1.55;margin-top:7px;padding:6px 8px;border-radius:8px}
+.dup-diffs{background:#fffaf0;border:1px solid #f0d9a8;color:#6e5100}
+.dup-evidence{background:#f4f8ff;border:1px solid #cfdcf3;color:#31507e}
+.dup-diffs b,.dup-evidence b{font-weight:700}
+.dup-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px;align-items:center}
+.dup-actions .btn:disabled{opacity:.5;cursor:not-allowed}
+.dup-merged{margin-top:9px;padding:8px 9px;border:1px solid #cfe8d2;border-radius:8px;background:#f2fbf4;font-size:9.5px;color:#22663a;line-height:1.6}
+.dup-merged.undone{border-color:#e2e6ea;background:#f6f8f9;color:#5b6b7c}
+.dup-merged table{margin-top:6px}
+.dup-history{font:9px/1.6 var(--mono);color:var(--muted);margin-top:6px}
 </style>
 <script>
 /* Phase 2 — hospital PDF extraction wiring: real POST /api/extract calls,
@@ -535,6 +566,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   const portalState = {cghs: {parsed: null, corrections: []}};
   /* Phase 3 — loaded-draft history: top-level corrections + source conflicts */
   const draftState = {cghs: {corrections: [], conflicts: []}};
+  /* Phase 4 — duplicate review: stateless analysis + decisions from the claim */
+  const dupState = {analysis: null, decisions: [], claimId: null, ack: {}};
 
   /* input id -> {g: extraction group, k: key inside group, out: claim save key} */
   const FIELDS = [
@@ -732,7 +765,10 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     state[scheme] = Object.assign({}, state[scheme], {data, originals});
     renderPanel(scheme);
     renderTabs(scheme, data);
-    if(scheme==='cghs' && window.GCSX && window.GCSX.renderDraftReview) window.GCSX.renderDraftReview();
+    if(scheme==='cghs' && window.GCSX){
+      if(window.GCSX.renderDraftReview) window.GCSX.renderDraftReview();
+      if(window.GCSX.analyzeDuplicates) window.GCSX.analyzeDuplicates();  // Phase 4 (analysis only — never merges)
+    }
     /* live correction tracking */
     Object.keys(originals).forEach(id=>{
       const input = el(scheme, id);
@@ -962,6 +998,25 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       issues.push('<div class="rev-issue"><b>Portal corrections ('+corrs.length+'): </b>'+
         corrs.map(c=>esc(c.target+': '+(c.original==null?'—':c.original)+' → '+c.value)).join(' · ')+'</div>');
     }
+    if(dupState.analysis && (dupState.analysis.groups||[]).length){
+      const pending = dupState.analysis.groups.filter(g=>{
+        const d=dupDecision(g.candidate_id);
+        return !d || d.decision==='pending';
+      }).length;
+      const active = dupState.analysis.groups.filter(g=>{
+        const d=dupDecision(g.candidate_id);
+        return d && d.decision==='approved' && d.status==='active';
+      }).length;
+      const undone = dupState.analysis.groups.filter(g=>{
+        const d=dupDecision(g.candidate_id);
+        return d && d.decision==='approved' && d.status==='undone';
+      }).length;
+      let line = '<div class="rev-issue"><b>Duplicates:</b> '+pending+' group(s) awaiting review';
+      if(active) line += ' · '+active+' active merge(s)';
+      if(undone) line += ' · '+undone+' undone merge(s)';
+      line += '</div>';
+      issues.push(line);
+    }
     ri.innerHTML = issues.length ? issues.join('') :
       '<div class="rev-issue ok">No unresolved discrepancies detected in the current draft state.</div>';
   }
@@ -971,8 +1026,9 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     try{
       const r=await fetch('api/claims/cghs/'+encodeURIComponent(claimId),{headers:{'Accept':'application/json'}});
       const d=await r.json().catch(()=>({}));
-      if(!r.ok || !d.claim){ toast('Could not open claim: '+(d.error||('HTTP '+r.status))); return; }
-      const c=d.claim;
+      /* GET returns the claim document at the top level */
+      if(!r.ok || !d.claim_id){ toast('Could not open claim: '+(d.error||('HTTP '+r.status))); return; }
+      const c=d;
       // 1) hospital extraction goes through the normal pipeline
       if(c.extraction) applyExtraction('cghs', c.extraction);
       // 2) saved claim values are overlaid — the saved claim wins visually,
@@ -1007,8 +1063,14 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       // 4) correction history + source conflicts
       draftState.cghs.corrections = c.corrections||[];
       draftState.cghs.conflicts = c.source_conflicts||[];
+      // 5) Phase 4 duplicate review decisions + merge audit restored with
+      //    the draft (applyExtraction above already re-triggered analysis)
+      dupState.claimId = claimId;
+      dupState.decisions = c.duplicate_decisions||[];
+      dupState.ack = {};
       renderPortalCGHS();
       renderDraftReview();
+      renderDuplicates();
       /* switch to the CGHS page (same logic as the Phase 1 nav handler) */
       document.querySelectorAll('.nav-btn').forEach(x=>
         x.classList.toggle('active', x.getAttribute('data-page')==='cghs'));
@@ -1019,7 +1081,176 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     }catch(e){ toast('Open failed: '+(e&&e.message||e)); }
   }
 
+  /* ---- Phase 4: duplicate review (CGHS only; never merges automatically) ---- */
+  const DUP_CONF_TAG = {high:'conf-high', review:'conf-review', blocked:'conf-blocked'};
+  const dupDecision = cid => (dupState.decisions||[]).find(d=>d.candidate_id===cid) || null;
+  const dupStateLabel = d => !d ? 'pending'
+    : d.decision==='approved' ? (d.status==='undone'?'approved → undone':'approved')
+    : d.decision==='rejected' ? 'rejected'
+    : d.decision==='kept_separate' ? 'kept separate' : 'pending';
+
+  async function analyzeDuplicates(){
+    const st = state.cghs;
+    if(!st || !st.data){
+      dupState.analysis=null; renderDuplicates(); return;
+    }
+    try{
+      const r = await fetch('api/duplicates/analyze',{method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({extraction: st.data})});
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok){ toast('Analysis failed: '+(d.error||('HTTP '+r.status))); return; }
+      dupState.analysis = d;
+      renderDuplicates();
+    }catch(e){ toast('Analysis failed: '+(e&&e.message||e)); }
+  }
+
+  function renderDuplicates(){
+    const list=$('dupList'), stats=$('dupStats'), empty=$('dupEmpty'),
+      hint=$('dupHint'), cw=$('dupCompositeWrap');
+    if(!list) return;
+    const a = dupState.analysis;
+    if(!a){
+      list.innerHTML='';
+      if(cw) cw.style.display='none';
+      if(stats) stats.textContent='Not analyzed';
+      if(empty) empty.style.display='block';
+      return;
+    }
+    const s=a.stats||{};
+    if(stats) stats.textContent =
+      (s.groups_total||0)+' groups · '+((s.groups_high||0)+' high / '+(s.groups_review||0)+' review / '+(s.groups_blocked||0)+' blocked')+
+      ' · '+((s.items_in_scope||0)+' of '+(s.items_total||0)+' items in scope');
+    if(hint) hint.textContent = dupState.claimId
+      ? 'Deterministic rules only — nothing merges automatically. Decisions save with the draft.'
+      : 'Save the draft first to record review decisions (analyze works before saving).';
+    if(empty) empty.style.display = (a.groups||[]).length ? 'none' : 'block';
+    if(empty && (a.groups||[]).length===0) empty.textContent='No duplicate candidates found in the extracted items.';
+
+    list.innerHTML = (a.groups||[]).map(g=>{
+      const d = dupDecision(g.candidate_id);
+      const conf = g.confidence||'review';
+      const cid = esc(g.candidate_id);
+      const rows = (g.rows||[]).map((r,i)=>{
+        const ident=[ (r.strengths||[]).join('+'), r.form||'', r.unit||'', (r.pack?r.pack+'\'s':'') ].filter(Boolean).join(' · ')||'—';
+        return '<tr><td>'+(i+1)+'</td><td>'+esc(r.item_name||r.description_raw)+'</td>'+
+          '<td class="mono">'+esc([r.service_code?('code '+r.service_code):'', r.hsn?('HSN '+r.hsn):'', r.pmis_reference?('PMIS '+r.pmis_reference):''].filter(Boolean).join(' · ')||'—')+'</td>'+
+          '<td class="mono">'+esc(ident)+'</td><td>'+esc(r.department)+'</td><td>'+esc(r.section)+'</td>'+
+          '<td>'+esc(r.qty==null?'—':r.qty)+'</td><td>'+esc(r.unit_rate==null?'—':r.unit_rate)+'</td>'+
+          '<td>'+esc(r.amount==null?'—':r.amount)+'</td><td class="mono">p'+esc(r.source_page==null?'—':r.source_page)+' · SL '+esc(r.sl_no||'—')+'</td></tr>';
+      }).join('');
+      const diffs=(g.differences||[]).map(x=>'<div>• '+esc(x)+'</div>').join('')||'<div>• none — all compared identity fields match</div>';
+      const ev=g.evidence||{};
+      const evBits=[
+        'matched on: '+esc((ev.matched_on||[]).join('; ')),
+        'strengths: '+esc((ev.strengths_present||[]).map(x=>x.join('+')).join(' | ')||'missing'),
+        'form: '+esc((ev.forms_present||[]).join(' | ')||'missing'),
+        'unit: '+esc((ev.units_present||[]).join(' | ')||'missing'),
+        'pack: '+esc((ev.packs_present||[]).join(' | ')||'missing'),
+        'distinct PMIS: '+esc(String(ev.distinct_pmis||0))+' (not a matching factor)',
+        'distinct HSN: '+esc(String(ev.distinct_hsn||0)),
+        'codes: '+esc((ev.distinct_codes||[]).join(', ')||'—'),
+        'rate difference: '+esc(ev.rate_difference?'yes — both rates preserved':'no')
+      ].join(' · ');
+      // actions
+      const canRecord = !!dupState.claimId;
+      let actions='';
+      const dis = canRecord?'':' disabled title="Save the draft first to record decisions"';
+      const active = d && d.decision==='approved' && d.status==='active';
+      const undone = d && d.decision==='approved' && d.status==='undone';
+      if(g.mergeable && !active){
+        const needsAck = conf==='review' && !dupState.ack[g.candidate_id];
+        actions += '<button class="btn small" data-dup-action="approve" data-cid="'+cid+'"'+(needsAck?' data-ack="1"':'')+dis+'>'+
+          (needsAck?'Review required — acknowledge & approve':(undone?'Re-approve merge':'Approve merge'))+'</button>';
+      }
+      if(!active){
+        actions += '<button class="btn small soft" data-dup-action="reject" data-cid="'+cid+'"'+dis+'>Reject suggestion</button>';
+        actions += '<button class="btn small soft" data-dup-action="keep_separate" data-cid="'+cid+'"'+dis+'>Keep separate for later</button>';
+      }
+      if(active){
+        actions += '<button class="btn small gold" data-dup-action="undo" data-cid="'+cid+'"'+dis+'>Undo merge</button>';
+      }
+      let mergedBlock='';
+      if(d && d.merged){
+        const m=d.merged;
+        const undoneCls = d.status==='undone'?' undone':'';
+        const rates=(m.rates||[]).map(x=>'SL '+esc(x.sl_no||'—')+': '+esc(x.unit_rate==null?'—':x.unit_rate)+' → '+esc(x.amount==null?'—':x.amount)).join(' · ');
+        mergedBlock='<div class="dup-merged'+undoneCls+'"><b>Merged result</b> ('+esc(d.status==='undone'?'UNDONE — originals restored':'active')+') — '+
+          esc(String(m.row_count))+' source rows linked · qty total <b>'+esc(m.qty_total)+'</b>'+(m.qty_partial?' (partial — some qty missing)':'')+
+          ' · amount total <b>₹'+esc(m.amount_total)+'</b>'+(m.amount_partial?' (partial)':'')+
+          (m.rate_difference?' · <b>rates differ — both preserved:</b> ':' · rates: ')+esc(rates)+
+          '<div class="dup-history">approved '+esc(m.approved_at||d.decided_at||'')+' by '+esc(m.approved_by||'user')+
+          ((d.history||[]).length?' · history: '+(d.history||[]).map(h=>esc(h.action+' @ '+h.at)).join(' → '):'')+'</div></div>';
+      }
+      return '<div class="dup-group" data-cid="'+cid+'">'+
+        '<div class="dup-group-head"><div><strong>'+esc(g.base_name)+'</strong> '+
+          '<span class="tag">'+esc(g.department)+'</span> <span class="tag">'+esc(g.payer_group)+'</span></div>'+
+          '<div class="dup-flags"><span class="tag '+esc(DUP_CONF_TAG[conf]||'')+'">confidence: '+esc(conf)+'</span>'+
+          '<span class="tag">'+esc(dupStateLabel(d))+'</span></div></div>'+
+        '<div class="dup-meta">candidate '+cid+' · '+esc(String(g.row_count))+' row(s) · dept '+esc(g.department)+' · payer group '+esc(g.payer_group)+
+        (g.mergeable?'':' · <b>merge blocked by identity safeguards</b>')+'</div>'+
+        '<div class="table-wrap" style="margin-top:7px"><table><thead><tr><th>#</th><th>Item name</th><th>Codes / references</th><th>Strength / form / unit / pack</th><th>Department</th><th>Payer</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Source</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+        '<div class="dup-diffs"><b>Differences:</b>'+diffs+'</div>'+
+        '<div class="dup-evidence"><b>Matching evidence & confidence:</b> '+evBits+'</div>'+
+        mergedBlock+
+        '<div class="dup-actions">'+actions+'</div></div>';
+    }).join('');
+
+    // composites
+    const comps=a.composites||[];
+    if(cw){
+      cw.style.display = comps.length ? 'block' : 'none';
+      const cc=$('dupCompositeCount'); if(cc) cc.textContent=String(comps.length);
+      const tb=$('dupComposites');
+      if(tb) tb.innerHTML = comps.map(c=>
+        '<tr><td class="mono">'+esc(c.department)+' · SL '+esc(c.sl_no||'—')+' · p'+esc(c.source_page==null?'—':c.source_page)+'</td>'+
+        '<td>'+esc(c.original_description)+'</td>'+
+        '<td>'+(c.code_parts||[]).map(p=>'<div>– '+esc(p)+'</div>').join('')+
+          '<div class="mono" style="color:var(--muted)">refs: '+esc((c.references||[]).join(', '))+'</div></td>'+
+        '<td>'+esc(c.qty==null?'—':c.qty)+'</td><td>'+esc(c.amount==null?'—':c.amount)+'</td>'+
+        '<td><b>none</b> — '+esc(c.kind==='reference_separator'?'reference separator (++), not a code split':'multi-reference line, single price')+'</td></tr>'
+      ).join('');
+    }
+  }
+
+  async function dupAction(action, cid, ack){
+    if(!dupState.claimId){ toast('Save the draft first to record review decisions.'); return; }
+    try{
+      const r=await fetch('api/claims/cghs/'+encodeURIComponent(dupState.claimId)+'/duplicates',
+        {method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({action, candidate_id:cid, acknowledge_missing: !!ack})});
+      const d=await r.json().catch(()=>({}));
+      if(r.status===422){
+        dupState.ack[cid]=false;
+        toast(d.error||'Identity evidence incomplete — acknowledge to approve.');
+        renderDuplicates(); return;
+      }
+      if(!r.ok){ toast((d.error||('HTTP '+r.status))+(d.reasons?': '+d.reasons.join('; '):'')); return; }
+      dupState.decisions=d.decisions||[];
+      if(action==='approve') dupState.ack[cid]=true;
+      toast(action==='undo'?'Merge undone — original rows restored.':action==='approve'?'Merge approved and recorded.':action==='reject'?'Suggestion rejected.':'Marked to keep separate.');
+      renderDuplicates();
+      if(window.GCSX.renderDraftReview) renderDraftReview();
+    }catch(e){ toast('Action failed: '+(e&&e.message||e)); }
+  }
+
   /* one-shot UI wiring (ids are unique in the document) */
+  const dupAnalyzeBtn=$('dupAnalyze');
+  if(dupAnalyzeBtn) dupAnalyzeBtn.addEventListener('click', ()=>analyzeDuplicates());
+  const dupListEl=$('dupList');
+  if(dupListEl) dupListEl.addEventListener('click', e=>{
+    const btn=e.target.closest('[data-dup-action]'); if(!btn) return;
+    const cid = btn.getAttribute('data-cid');
+    const ack = !!dupState.ack[cid];
+    if(btn.getAttribute('data-ack')==='1' && !ack){
+      // first click arms the acknowledgement requirement explicitly
+      dupState.ack[cid]=true;
+      renderDuplicates();
+      toast('Identity evidence is incomplete (missing strength/form/unit) — review the differences, then click again to acknowledge and approve.');
+      return;
+    }
+    dupAction(btn.getAttribute('data-dup-action'), cid, ack);
+  });
   const addCorrBtn=$('addPortalCorr');
   if(addCorrBtn) addCorrBtn.addEventListener('click', async ()=>{
     const sel=$('portalCorrTarget'), valEl=$('portalCorrValue');
@@ -1080,7 +1311,10 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         portal_raw,
         portal_corrections: scheme==='cghs' ? (portalState.cghs.corrections||[]) : [],
         extraction: st ? st.data : null,
-        corrections
+        corrections,
+        /* Phase 4: review decisions + merge audit travel with the draft
+           (server re-validates every approved merge against the rules) */
+        duplicate_decisions: (scheme==='cghs' && dupState.decisions.length) ? dupState.decisions : undefined
       };
       const res = await fetch('api/claims',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       const data = await res.json().catch(()=>({}));
@@ -1090,7 +1324,9 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         draftState.cghs.conflicts = data.source_conflicts||[];
         const open = draftState.cghs.conflicts.filter(c=>c.status==='open').length;
         if(open) extra += ' · '+open+' source conflict(s) flagged';
+        dupState.claimId = data.claim_id;   // decisions can now be recorded
         renderDraftReview();
+        renderDuplicates();
       }
       toast('Draft saved locally · '+String(data.scheme).toUpperCase()+' · '+data.claim_id+extra);
       window.GCS && window.GCS.refreshSaved && window.GCS.refreshSaved();
@@ -1100,6 +1336,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   window.GCSX.renderDraftReview = renderDraftReview;
   window.GCSX.resetPortal = resetPortal;
   window.GCSX.openClaim = openClaim;
+  window.GCSX.analyzeDuplicates = analyzeDuplicates;
 })();
 </script>
 <script>

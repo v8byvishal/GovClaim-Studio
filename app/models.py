@@ -305,11 +305,17 @@ class DuplicateReviewDecision:
     scheme: str
     candidate_id: str
     identity: dict = field(default_factory=dict)  # code, name, strength, form, pack, unit, payer_group
-    decision: str = "pending"       # pending | approved | rejected
+    decision: str = "pending"       # pending | approved | rejected | kept_separate
     decided_at: Optional[str] = None
     decided_by: str = "user"
     original_rows: list = field(default_factory=list)  # source references, preserved
     note: str = ""
+    # Phase 4: reversible merge + audit history. The merged result is a
+    # SEPARATE object linked to every source row (originals never modified);
+    # status="undone" keeps the decision visible but never re-applies it.
+    status: str = "active"          # active | undone
+    merged: Optional[dict] = None   # merged result w/ links to source rows
+    history: list = field(default_factory=list)  # [{action, at, by, note}]
 
     def to_dict(self) -> dict:
         return _jsonable(asdict(self))
