@@ -202,6 +202,22 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
         </section>
 
         <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Rate matching</div><div class="card-title">CGHS catalogue rate matching (procedures only)</div><div class="card-desc">Deterministic matching against the 1,998-record catalogue: exact code → exact description → normalized/approved alias → similarity candidates for manual review. Ward multipliers (General ×1.10 · Semi-Private ×1.00 · Private ×1.15) apply only to identified procedures with an approved mapping — never to medicines, pharmacy, consumables, investigations, consultations or room rent. A candidate rate is never an approved rate.</div></div><span class="tag gold" id="rateBaseTag">Base rate not confirmed</span></div>
+          <div class="dup-toolbar" style="margin-top:10px">
+            <button class="btn small" id="rateAnalyze">Analyze rates</button>
+            <span class="tag" id="rateWardTag">Ward: Semi-Private ×1.00</span>
+            <span class="tag" id="rateStats">Not analyzed</span>
+            <span class="helper" id="rateHint">Production calculation is disabled until the Semi-Private base-rate column is explicitly confirmed — the three catalogue rates are shown as reference values only.</span>
+          </div>
+          <div class="table-wrap" style="margin-top:10px;display:none" id="rateTableWrap">
+            <table><thead><tr>
+              <th>Hospital item</th><th>Dept / payer</th><th>Classification</th><th>Suggested CGHS code</th><th>Catalogue description</th><th>Catalogue rates (reference)</th><th>Match method / confidence</th><th>Warnings</th><th>Mapping</th><th>Actions</th><th>Ward calculation preview</th>
+            </tr></thead><tbody id="rateRows"></tbody></table>
+          </div>
+          <div class="dup-empty" style="margin-top:10px" id="rateEmpty">Extract a hospital PDF to analyze rate matching.</div>
+        </section>
+
+        <section class="card" style="margin-top:14px">
           <div class="card-head"><div><div class="eyebrow">Draft review</div><div class="card-title">Combined claim draft review</div><div class="card-desc">Patient &amp; admission · hospital bill financial summary · CGHS portal claim information · department items · unresolved discrepancies. Sources stay separate and labelled — nothing is silently replaced.</div></div><span class="tag purple" id="revStatus">Empty draft</span></div>
           <div class="rev-grid">
             <div class="rev-panel"><strong>Patient &amp; admission</strong><div class="rev-body" id="revPatient">—</div></div>
@@ -339,6 +355,11 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
             <div class="metric"><label>Patient payable</label><strong id="rwPatientTotal">—</strong><small>From patient section</small></div>
           </div>
           <div class="review-bar"><div><strong>Backend integration pending</strong><span>PDF extraction, rate matching, reconciliation and final document rendering are the next implementation tasks.</span></div><span class="tag gold">UI starter</span></div>
+        </section>
+
+        <section class="card" style="margin-top:14px">
+          <div class="card-head"><div><div class="eyebrow">Rate matching</div><div class="card-title">Railway rate matching</div><div class="card-desc">The Railway catalogue has not been supplied. No CGHS catalogue record is ever used for Railway, and no Railway rate is fabricated.</div></div><span class="tag" id="rwRateTag">Pending catalogue</span></div>
+          <div class="dup-empty" style="margin-top:6px" id="rwRateStatus">Rate matching status: pending — waiting for a real Railway catalogue input.</div>
         </section>
 
         <div class="bottom-actions"><div><strong>Railway claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small></div><div class="btn-row"><button class="btn" id="rwPreviewClaim">Preview layout</button><button class="btn" id="rwSaveDraft">Save draft</button><button class="btn primary gold" id="rwGenerateClaim" disabled title="Connect the final PDF backend first">Generate final PDF</button></div></div>
@@ -548,6 +569,22 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
 .dup-merged.undone{border-color:#e2e6ea;background:#f6f8f9;color:#5b6b7c}
 .dup-merged table{margin-top:6px}
 .dup-history{font:9px/1.6 var(--mono);color:var(--muted);margin-top:6px}
+/* Phase 5 — rate matching */
+#rateRows td{font-size:9px;vertical-align:top;max-width:210px}
+#rateRows .rate-desc{display:block;color:var(--muted);font:8.5px/1.45 var(--mono);margin-top:2px}
+.rate-tag{display:inline-block;font-size:8px;padding:1px 5px;border-radius:5px;margin:1px 2px 1px 0;border:1px solid #e2e6ea;background:#f6f8f9;color:#5b6b7c}
+.rate-tag.ok{background:#e9f7ee;border-color:#cfe8d2;color:#1d7a41}
+.rate-tag.warn{background:#fff7e6;border-color:#f0d9a8;color:#8a5b00}
+.rate-tag.bad{background:#fdecec;border-color:#f3c9c9;color:#9b2226}
+.rate-tag.cand{background:#f4f8ff;border-color:#cfdcf3;color:#31507e}
+.rate-rates{font:8.5px/1.6 var(--mono)}
+.rate-rates b{color:var(--ink)}
+.rate-pick{font:8.5px var(--mono);padding:3px 4px;border:1px solid var(--line);border-radius:6px;background:#fff;max-width:170px}
+.rate-actions{display:flex;flex-direction:column;gap:4px}
+.rate-calc{font-size:8.5px;line-height:1.55}
+.rate-calc.pending{color:#8a5b00}
+.rate-calc.na{color:var(--muted)}
+.rate-approve-btn{width:100%}
 </style>
 <script>
 /* Phase 2 — hospital PDF extraction wiring: real POST /api/extract calls,
@@ -568,6 +605,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   const draftState = {cghs: {corrections: [], conflicts: []}};
   /* Phase 4 — duplicate review: stateless analysis + decisions from the claim */
   const dupState = {analysis: null, decisions: [], claimId: null, ack: {}};
+  /* Phase 5 — CGHS rate matching: stateless analysis + manual mappings */
+  const rateState = {analysis: null, mappings: [], claimId: null};
 
   /* input id -> {g: extraction group, k: key inside group, out: claim save key} */
   const FIELDS = [
@@ -768,6 +807,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     if(scheme==='cghs' && window.GCSX){
       if(window.GCSX.renderDraftReview) window.GCSX.renderDraftReview();
       if(window.GCSX.analyzeDuplicates) window.GCSX.analyzeDuplicates();  // Phase 4 (analysis only — never merges)
+      if(window.GCSX.analyzeRates) window.GCSX.analyzeRates();            // Phase 5 (analysis only — never computes)
     }
     /* live correction tracking */
     Object.keys(originals).forEach(id=>{
@@ -998,6 +1038,15 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       issues.push('<div class="rev-issue"><b>Portal corrections ('+corrs.length+'): </b>'+
         corrs.map(c=>esc(c.target+': '+(c.original==null?'—':c.original)+' → '+c.value)).join(' · ')+'</div>');
     }
+    if(rateState.analysis){
+      const rs=rateState.analysis.stats||{};
+      let rline='<div class="rev-issue"><b>Rate matching:</b> '+
+        (rs.procedures||0)+' procedure row(s) · '+
+        (rs.approved_mappings||0)+' approved mapping(s) · '+
+        (rs.mapping_required||0)+' awaiting mapping · base-rate column: '+
+        (rateState.analysis.production_enabled?'confirmed':'not confirmed — production calculation disabled')+'</div>';
+      issues.push(rline);
+    }
     if(dupState.analysis && (dupState.analysis.groups||[]).length){
       const pending = dupState.analysis.groups.filter(g=>{
         const d=dupDecision(g.candidate_id);
@@ -1068,9 +1117,13 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       dupState.claimId = claimId;
       dupState.decisions = c.duplicate_decisions||[];
       dupState.ack = {};
+      // 6) Phase 5 manual rate mappings restored with the draft
+      rateState.claimId = claimId;
+      rateState.mappings = c.rate_mappings||[];
       renderPortalCGHS();
       renderDraftReview();
       renderDuplicates();
+      renderRates();
       /* switch to the CGHS page (same logic as the Phase 1 nav handler) */
       document.querySelectorAll('.nav-btn').forEach(x=>
         x.classList.toggle('active', x.getAttribute('data-page')==='cghs'));
@@ -1234,7 +1287,199 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     }catch(e){ toast('Action failed: '+(e&&e.message||e)); }
   }
 
+  /* ---- Phase 5: CGHS rate matching (procedure-only ward calculation) ---- */
+  const currentWard = ()=>{
+    const b=document.querySelector('#page-cghs [data-ward].active');
+    return b?b.getAttribute('data-ward'):'semi';
+  };
+  const RATE_STATUS_TEXT = {
+    mapping_required: 'No rate — approved mapping required',
+    pending_confirmation: 'Pending confirmation of the Semi-Private base-rate column',
+    calculated: 'Calculated (confirmed column)',
+    not_applicable: 'Not applicable — ward multipliers never apply to this category'
+  };
+
+  async function analyzeRates(){
+    const st = state.cghs;
+    if(!st || !st.data){
+      rateState.analysis=null; renderRates(); return;
+    }
+    try{
+      const r = await fetch('api/rates/match',{method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({scheme:'cghs', extraction: st.data,
+          ward: currentWard(), rate_mappings: rateState.mappings||[]})});
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok){ toast('Rate analysis failed: '+(d.error||('HTTP '+r.status))); return; }
+      rateState.analysis = d;
+      renderRates();
+    }catch(e){ toast('Rate analysis failed: '+(e&&e.message||e)); }
+  }
+
+  function renderRates(){
+    const rows=$('rateRows'), wrap=$('rateTableWrap'), empty=$('rateEmpty'),
+      stats=$('rateStats'), wardTag=$('rateWardTag'), baseTag=$('rateBaseTag');
+    if(!rows) return;
+    const a = rateState.analysis;
+    if(baseTag){
+      const confirmed = a && a.production_enabled;
+      baseTag.textContent = confirmed
+        ? 'Base rate column: '+a.base_rate_column
+        : 'Base rate not confirmed — production calculation disabled';
+      baseTag.className = 'tag '+(confirmed?'':'gold');
+    }
+    if(wardTag && a){
+      wardTag.textContent = 'Ward: '+a.ward_label+' ×'+a.ward_multiplier;
+    }
+    if(!a){
+      rows.innerHTML=''; if(wrap) wrap.style.display='none';
+      if(empty){empty.style.display='block'; empty.textContent='Extract a hospital PDF to analyze rate matching.';}
+      if(stats) stats.textContent='Not analyzed';
+      return;
+    }
+    const s=a.stats||{};
+    if(stats) stats.textContent =
+      (s.procedures||0)+' procedures · '+(s.candidate_similarity||0)+' fuzzy candidates · '+
+      (s.unmatched||0)+' unmatched · '+(s.approved_mappings||0)+' approved mapping(s)';
+    const items=a.items||[];
+    if(empty) empty.style.display = items.length?'none':'block';
+    if(empty && !items.length) empty.textContent='No procedure-classified rows found in this extraction.';
+    if(wrap) wrap.style.display = items.length?'block':'none';
+
+    rows.innerHTML = items.map((it,i)=>{
+      const ref = it.ref, m = it.match, cls = it.classification, mp = it.mapping, calc = it.calculation;
+      const cid = 'ratePick'+i;
+      // suggested code cell
+      let codeCell='';
+      if(mp && mp.status==='approved'){
+        codeCell = '<span class="rate-tag ok">approved '+esc(mp.catalogue_code)+'</span>';
+      } else if(mp && mp.status==='rejected'){
+        codeCell = '<span class="rate-tag bad">rejected '+(mp.catalogue_code?esc(mp.catalogue_code):'')+'</span>';
+      }
+      const cands=m.candidates||[];
+      if(!mp || mp.status!=='approved'){
+        codeCell += cands.length
+          ? cands.map(c=>'<span class="rate-tag cand">'+esc(c.code)+(c.similarity?' · '+esc(Math.round(c.similarity*100))+'%':'')+'</span>').join('')
+          : '<span class="rate-tag warn">none</span>';
+      }
+      // catalogue description
+      const catDesc = (mp && mp.catalogue_description)
+        ? esc(mp.catalogue_description)
+        : (cands.length?esc(cands[0].description)+(cands.length>1?' <span class="rate-tag">+'+(cands.length-1)+' more</span>':''):'—');
+      // rates cell
+      let ratesCell='<span class="rate-tag warn">no rates</span>';
+      const refRates = (mp && mp.status==='approved') ? calc.reference_rates
+        : (cands.length?cands[0].rates:null);
+      if(refRates){
+        const label = (mp && mp.status==='approved')
+          ? '<div><span class="rate-tag ok">approved mapping — reference rates</span></div>'
+          : '<div><span class="rate-tag cand">candidate reference — NOT approved</span></div>';
+        ratesCell = label+'<div class="rate-rates">'+
+          'Non-NABH <b>₹'+esc(refRates.rate_non_nabh)+'</b><br>'+
+          'NABH <b>₹'+esc(refRates.rate_nabh)+'</b><br>'+
+          'Super-Sp. <b>₹'+esc(refRates.rate_super_speciality)+'</b></div>';
+      }
+      // warnings
+      const warns=(m.warnings||[]).map(w=>'<div class="rate-tag warn">'+esc(w)+'</div>').join('')||'<span class="rate-tag">—</span>';
+      // mapping state
+      let mapCell = mp
+        ? '<span class="rate-tag '+(mp.status==='approved'?'ok':'bad')+'">'+esc(mp.status)+'</span>'+
+          '<span class="rate-desc">via '+esc(mp.method_at_approval||mp.method||'')+' · '+(mp.history||[]).length+' event(s)</span>'
+        : '<span class="rate-tag warn">pending review</span>';
+      // actions
+      const canAct=!!rateState.claimId;
+      const dis=canAct?'':' disabled title="Save the draft first to record mapping decisions"';
+      let actions='<div class="rate-actions">';
+      if(cands.length && !(mp && mp.status==='approved')){
+        if(cands.length>1){
+          actions += '<select class="rate-pick" id="'+cid+'">'+cands.map(c=>'<option value="'+esc(c.code)+'">'+esc(c.code)+' — '+esc(c.description)+(c.similarity?' ('+Math.round(c.similarity*100)+'%)':'')+'</option>').join('')+'</select>';
+        } else {
+          actions += '<input type="hidden" id="'+cid+'" value="'+esc(cands[0].code)+'">';
+        }
+        actions += '<button class="btn small rate-approve-btn" data-rate-action="approve" data-i="'+i+'"'+dis+'>Approve mapping</button>';
+      }
+      actions += '<button class="btn small soft rate-approve-btn" data-rate-action="reject" data-i="'+i+'"'+dis+'>Reject</button>';
+      actions += '</div>';
+      // calculation preview
+      let calcCell='<div class="rate-calc na">'+esc(RATE_STATUS_TEXT[calc.status]||calc.status)+'</div>';
+      if(calc.status==='pending_confirmation'){
+        calcCell = '<div class="rate-calc pending"><b>Pending confirmation</b> · ward '+esc(calc.ward_label)+' ×'+esc(calc.ward_multiplier)+
+          '<br>billed ₹'+esc(calc.billed_amount||'—')+
+          '<br>calculated rate: pending — reference rates at left only</div>';
+      } else if(calc.status==='mapping_required'){
+        calcCell = '<div class="rate-calc na"><b>No rate assigned</b><br>billed ₹'+esc(calc.billed_amount||'—')+
+          '<br>approve a mapping to unlock a reference preview</div>';
+      } else if(calc.status==='calculated'){
+        calcCell = '<div class="rate-calc">base ₹'+esc(calc.base_rate)+' ('+esc(calc.base_rate_column)+')<br>'+
+          'ward ₹'+esc(calc.ward_adjusted_rate)+' · amount ₹'+esc(calc.calculated_amount)+
+          '<br>difference ₹'+esc(calc.difference==null?'—':calc.difference)+'</div>';
+      }
+      const clsTag = '<span class="rate-tag '+(cls.review?'warn':'ok')+'">'+esc(cls.category)+'</span>'+
+        (cls.review?'<span class="rate-tag warn">review</span>':'');
+      return '<tr'+(m.status==='unmatched'||m.status==='conflict'?' style="background:#fffaf0"':'')+'>'+
+        '<td>'+esc(it.hospital.item_name||it.hospital.description_raw)+
+          '<span class="rate-desc">'+esc(it.hospital.description_raw.slice(0,140))+' · SL '+esc(ref.sl_no)+' · p'+esc(ref.source_page==null?'—':ref.source_page)+' · qty '+esc(it.hospital.qty==null?'—':it.hospital.qty)+' · billed ₹'+esc(it.hospital.amount==null?'—':it.hospital.amount)+'</span></td>'+
+        '<td>'+esc(ref.department)+'<span class="rate-desc">'+esc(ref.section)+'</span></td>'+
+        '<td>'+clsTag+'<span class="rate-desc" title="'+esc((cls.reasons||[]).join(' | '))+'">'+esc((cls.reasons||[])[0]||'')+'</span></td>'+
+        '<td>'+codeCell+'</td>'+
+        '<td>'+catDesc+'</td>'+
+        '<td>'+ratesCell+'</td>'+
+        '<td><span class="rate-tag">'+esc(m.method)+'</span> <span class="rate-tag '+(m.confidence==='high'?'ok':m.confidence==='low'?'warn':'cand')+'">'+esc(m.confidence)+'</span>'+
+          (m.evidence&&m.evidence.matched_value?'<span class="rate-desc">via '+esc(m.evidence.matched_field)+' '+esc(String(m.evidence.matched_value).slice(0,60))+'</span>':'')+'</td>'+
+        '<td>'+warns+'</td>'+
+        '<td>'+mapCell+'</td>'+
+        '<td>'+actions+'</td>'+
+        '<td>'+calcCell+'</td></tr>';
+    }).join('');
+  }
+
+  async function rateAction(action, idx, code){
+    if(!rateState.claimId){ toast('Save the draft first to record mapping decisions.'); return; }
+    const it=(rateState.analysis.items||[])[idx];
+    if(!it) return;
+    try{
+      const r=await fetch('api/claims/cghs/'+encodeURIComponent(rateState.claimId)+'/rates',
+        {method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({action, item_ref: it.ref, catalogue_code: code||undefined})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){ toast(d.error||('HTTP '+r.status)); return; }
+      rateState.mappings=d.rate_mappings||[];
+      toast(action==='approve'
+        ? 'Mapping approved — recorded with history; rate stays pending base-rate confirmation.'
+        : 'Mapping rejected — recorded with history.');
+      await analyzeRates();
+      if(window.GCSX.renderDraftReview) renderDraftReview();
+    }catch(e){ toast('Rate action failed: '+(e&&e.message||e)); }
+  }
+
   /* one-shot UI wiring (ids are unique in the document) */
+  const rateAnalyzeBtn=$('rateAnalyze');
+  if(rateAnalyzeBtn) rateAnalyzeBtn.addEventListener('click', ()=>analyzeRates());
+  const rateRowsEl=$('rateRows');
+  if(rateRowsEl) rateRowsEl.addEventListener('click', e=>{
+    const btn=e.target.closest('[data-rate-action]'); if(!btn) return;
+    const idx=parseInt(btn.getAttribute('data-i'),10);
+    const action=btn.getAttribute('data-rate-action');
+    let code;
+    if(action==='approve'){
+      const pick=$('ratePick'+idx);
+      code=pick?pick.value:undefined;
+      if(!code){ toast('No catalogue candidate to approve.'); return; }
+    }
+    rateAction(action, idx, code);
+  });
+  document.querySelectorAll('#page-cghs [data-ward]').forEach(b=>
+    b.addEventListener('click', ()=>{ if(rateState.analysis) analyzeRates(); }));
+  /* Railway rate status — read from its own store; never CGHS data */
+  (async()=>{
+    try{
+      const r=await fetch('api/catalogue/railway');
+      const d=await r.json().catch(()=>({}));
+      const t=$('rwRateTag'), s=$('rwRateStatus');
+      if(t && d.status) t.textContent = d.status==='imported'?'Catalogue imported':'Pending catalogue';
+      if(s && d.status) s.textContent = 'Rate matching status: '+d.status+' — '+(d.note||'no Railway catalogue supplied; no CGHS data is used and none is fabricated.');
+    }catch(e){ /* status stays at its honest default */ }
+  })();
   const dupAnalyzeBtn=$('dupAnalyze');
   if(dupAnalyzeBtn) dupAnalyzeBtn.addEventListener('click', ()=>analyzeDuplicates());
   const dupListEl=$('dupList');
@@ -1314,7 +1559,10 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         corrections,
         /* Phase 4: review decisions + merge audit travel with the draft
            (server re-validates every approved merge against the rules) */
-        duplicate_decisions: (scheme==='cghs' && dupState.decisions.length) ? dupState.decisions : undefined
+        duplicate_decisions: (scheme==='cghs' && dupState.decisions.length) ? dupState.decisions : undefined,
+        /* Phase 5: manual catalogue mappings travel with the draft
+           (server re-validates every mapping against a fresh match) */
+        rate_mappings: (scheme==='cghs' && rateState.mappings.length) ? rateState.mappings : undefined
       };
       const res = await fetch('api/claims',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       const data = await res.json().catch(()=>({}));
@@ -1325,8 +1573,10 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         const open = draftState.cghs.conflicts.filter(c=>c.status==='open').length;
         if(open) extra += ' · '+open+' source conflict(s) flagged';
         dupState.claimId = data.claim_id;   // decisions can now be recorded
+        rateState.claimId = data.claim_id;  // mapping decisions too
         renderDraftReview();
         renderDuplicates();
+        renderRates();
       }
       toast('Draft saved locally · '+String(data.scheme).toUpperCase()+' · '+data.claim_id+extra);
       window.GCS && window.GCS.refreshSaved && window.GCS.refreshSaved();
@@ -1337,6 +1587,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   window.GCSX.resetPortal = resetPortal;
   window.GCSX.openClaim = openClaim;
   window.GCSX.analyzeDuplicates = analyzeDuplicates;
+  window.GCSX.analyzeRates = analyzeRates;
 })();
 </script>
 <script>

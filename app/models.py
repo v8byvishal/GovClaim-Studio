@@ -367,6 +367,10 @@ class ClaimDocument:
     # Phase 3: portal-vs-hospital source conflicts (both values + sources
     # preserved; flagged for review, never merged into one value).
     source_conflicts: list = field(default_factory=list)    # list[dict]
+    # Phase 5: manual CGHS catalogue mappings (human-approved, with full
+    # history). Plain dicts; validated against a fresh deterministic match
+    # at save time. No rate is ever auto-assigned or auto-approved.
+    rate_mappings: list = field(default_factory=list)       # list[dict]
 
     def touch(self) -> None:
         self.updated_at = _now_iso()

@@ -81,7 +81,7 @@ def _money_or_none(value):
     return parse_money(str(value))
 
 
-def build_claim(payload: dict) -> ClaimDocument:
+def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
     """Build a scheme-correct claim document from a UI payload.
 
     Raises ValueError on unknown scheme, bad money, or a scheme/class
@@ -171,6 +171,26 @@ def build_claim(payload: dict) -> ClaimDocument:
         from .duplicates import validate_decisions
         claim.duplicate_decisions = validate_decisions(
             claim.extraction, duplicate_decisions)
+
+    # Phase 5: manual catalogue mappings travel with the draft and are
+    # re-validated against a fresh deterministic match (CGHS only — the
+    # Railway store never receives CGHS mappings or rates).
+    rate_mappings = payload.get("rate_mappings")
+    if rate_mappings is not None:
+        if not isinstance(rate_mappings, list):
+            raise ValueError("rate_mappings must be a list")
+        if rate_mappings and scheme != "cghs":
+            raise ValueError(
+                "rate mappings are CGHS-only — Railway rate matching is "
+                "pending its own catalogue")
+        if rate_mappings:
+            from .catalogue import CGHSRateCatalogue
+            from .rates import validate_rate_mappings
+            cat = catalogue or CGHSRateCatalogue.load()
+            claim.rate_mappings = validate_rate_mappings(
+                claim.extraction, cat, rate_mappings)
+        else:
+            claim.rate_mappings = []
 
     # Phase 3: flag portal-vs-hospital mismatches (both sources preserved).
     from .portal import detect_conflicts
@@ -278,6 +298,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/duplicates/analyze":
             self._handle_duplicates_analyze()
             return
+        if route == "/api/rates/match":
+            self._handle_rates_match()
+            return
         if route == "/api/claims":
             self._handle_claim_save()
             return
@@ -285,6 +308,9 @@ class Handler(BaseHTTPRequestHandler):
             parts = route.split("/")  # ['', 'api', 'claims', scheme, id, …]
             if len(parts) == 6 and parts[5] == "duplicates":
                 self._handle_claim_duplicates(parts[3], parts[4])
+                return
+            if len(parts) == 6 and parts[5] == "rates":
+                self._handle_claim_rates(parts[3], parts[4])
                 return
         self._send_json({"error": "not found"}, 404)
 
@@ -296,7 +322,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ValueError("body must be a JSON object")
-            claim = build_claim(payload)
+            claim = build_claim(payload, catalogue=self.ctx.cghs_catalogue)
             path = self.ctx.store.save(claim)
             self._send_json({
                 "saved": True,
@@ -546,6 +572,231 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, 400)
         except Exception as exc:
             self._send_json({"error": f"duplicate action failed: {exc}"}, 500)
+
+    # ------------------------------------------------------------------
+    # Phase 5 — CGHS rate matching (procedure-only ward calculation)
+    # ------------------------------------------------------------------
+    def _handle_rates_match(self) -> None:
+        """POST /api/rates/match — stateless classification + matching.
+
+        Body: {"extraction": dict, "scheme": "cghs"|"railway" (default
+        cghs), "ward": general|semi|private (default semi),
+        "rate_mappings": [ ... ] (optional, from a saved claim)}.
+
+        Never stores, never approves, never computes a production rate —
+        the Semi-Private base-rate column is unconfirmed, so responses
+        carry reference rates only with production_enabled=false.
+        Railway requests return its pending status with zero CGHS data.
+        """
+        from .rates import WARD_MULTIPLIERS, match_extraction
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 5_000_000:
+                raise ValueError("missing or oversized body")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("body must be a JSON object")
+            scheme = payload.get("scheme") or "cghs"
+            if scheme == "railway":
+                # complete separation: no CGHS record is ever read here
+                self._send_json({
+                    "scheme": "railway",
+                    "status": self.ctx.railway_catalogue.status.get("status"),
+                    "items": [],
+                    "stats": {},
+                    "classification_stats": {},
+                    "base_rate_column": None,
+                    "production_enabled": False,
+                    "rate_columns": [],
+                    "note": "Railway rate matching pending — catalogue not "
+                            "supplied; no CGHS rates are used and none are "
+                            "fabricated",
+                }, 200)
+                return
+            if scheme != "cghs":
+                raise ValueError(f"unknown scheme: {scheme!r}")
+            ward = payload.get("ward") or "semi"
+            if ward not in WARD_MULTIPLIERS:
+                raise ValueError(f"unknown ward: {ward!r}")
+            extraction = payload.get("extraction")
+            if not isinstance(extraction, dict):
+                raise ValueError("extraction must be an object")
+            mappings = payload.get("rate_mappings") or []
+            if not isinstance(mappings, list):
+                raise ValueError("rate_mappings must be a list")
+            self._send_json(match_extraction(
+                extraction, self.ctx.cghs_catalogue,
+                rate_mappings=mappings, ward=ward), 200)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"error": f"rate match failed: {exc}"}, 500)
+
+    def _handle_claim_rates(self, scheme: str, claim_id: str) -> None:
+        """POST /api/claims/<scheme>/<id>/rates — record a manual mapping
+        decision (approve/reject) with server-stamped history.
+
+        Body: {"action": approve|reject, "item_ref": {dept_index,
+        item_index}, "catalogue_code"?: str, "note"?: str}. The chosen code
+        must already be among the deterministic match candidates — a rate
+        can never be invented here, and no rate is calculated while the
+        base-rate column is unconfirmed.
+        """
+        from .rates import match_extraction
+        from .models import _now_iso
+        try:
+            if scheme != "cghs":
+                self._send_json({
+                    "error": "Railway rate matching is pending its own "
+                             "catalogue — CGHS mappings do not apply",
+                }, 409)
+                return
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 1_000_000:
+                raise ValueError("missing or oversized body")
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+            action = body.get("action")
+            if action not in ("approve", "reject"):
+                raise ValueError("action must be approve|reject")
+            ref = body.get("item_ref")
+            if not isinstance(ref, dict) or ref.get("dept_index") is None \
+                    or ref.get("item_index") is None:
+                raise ValueError("item_ref with dept_index/item_index required")
+            note = str(body.get("note") or "")
+            code = str(body.get("catalogue_code") or "")
+
+            claim = self.ctx.store.load(scheme, claim_id)
+            if claim.extraction is None:
+                self._send_json(
+                    {"error": "claim has no extraction snapshot"}, 409)
+                return
+            analysis = match_extraction(
+                claim.extraction, self.ctx.cghs_catalogue,
+                rate_mappings=claim.rate_mappings,
+                ward=claim.ward_category or "semi")
+            key = (ref.get("dept_index"), ref.get("item_index"))
+            target = next((i for i in analysis["items"]
+                           if (i["ref"]["dept_index"],
+                               i["ref"]["item_index"]) == key), None)
+            if target is None:
+                self._send_json(
+                    {"error": "item is not a classified procedure in this "
+                              "extraction"}, 404)
+                return
+            now = _now_iso()
+            entry_ref = target["ref"]
+            existing = next(
+                (m for m in claim.rate_mappings
+                 if isinstance(m, dict)
+                 and (m.get("item_ref") or {}).get("dept_index") == key[0]
+                 and (m.get("item_ref") or {}).get("item_index") == key[1]),
+                None)
+
+            if action == "approve":
+                if not code:
+                    raise ValueError("catalogue_code is required to approve")
+                allowed = {c["code"] for c in target["match"]["candidates"]}
+                if not allowed:
+                    self._send_json({
+                        "error": "no catalogue candidates for this item — "
+                                 "a rate can never be assigned without "
+                                 "match evidence"}, 409)
+                    return
+                if code not in allowed:
+                    self._send_json({
+                        "error": f"code {code} is not among the current "
+                                 "candidates", "candidates": sorted(allowed)},
+                        409)
+                    return
+                try:
+                    record = self.ctx.cghs_catalogue.get(code)
+                except KeyError:
+                    self._send_json({"error": f"unknown catalogue code {code}"},
+                                    400)
+                    return
+                if existing is not None and existing.get("status") == "approved":
+                    self._send_json(
+                        {"error": "already approved — reject first to change "
+                                  "(history must stay explicit)"}, 409)
+                    return
+                cand = next(c for c in target["match"]["candidates"]
+                            if c["code"] == code)
+                entry = {
+                    "item_ref": entry_ref,
+                    "hospital_description": target["hospital"]["description_raw"],
+                    "normalized_description": target["match"]["evidence"]
+                        .get("normalized", ""),
+                    "catalogue_code": code,
+                    "catalogue_description": record.description,
+                    "method": target["match"]["method"],
+                    "status": "approved",
+                    "approved_at": now,
+                    "approved_by": "user",
+                    "candidates": target["match"]["candidates"],
+                    "history": [],
+                    "note": note,
+                }
+                if existing is not None:
+                    entry["history"] = list(existing.get("history") or [])
+                    entry["history"].append({
+                        "action": "approve", "at": now, "by": "user",
+                        "note": note,
+                        "previous_status": existing.get("status")})
+                    idx = claim.rate_mappings.index(existing)
+                    claim.rate_mappings[idx] = entry
+                else:
+                    entry["history"] = [{"action": "approve", "at": now,
+                                         "by": "user", "note": note}]
+                    claim.rate_mappings.append(entry)
+            else:  # reject
+                if existing is None:
+                    entry = {
+                        "item_ref": entry_ref,
+                        "hospital_description":
+                            target["hospital"]["description_raw"],
+                        "normalized_description":
+                            target["match"]["evidence"].get("normalized", ""),
+                        "catalogue_code": None,
+                        "catalogue_description": None,
+                        "method": target["match"]["method"],
+                        "status": "rejected",
+                        "approved_at": None,
+                        "approved_by": "user",
+                        "candidates": target["match"]["candidates"],
+                        "history": [{"action": "reject", "at": now,
+                                     "by": "user", "note": note}],
+                        "note": note,
+                    }
+                    claim.rate_mappings.append(entry)
+                else:
+                    existing["status"] = "rejected"
+                    existing["approved_at"] = now
+                    existing["note"] = note or existing.get("note", "")
+                    existing.setdefault("history", []).append(
+                        {"action": "reject", "at": now, "by": "user",
+                         "note": note})
+                    entry = existing
+
+            self.ctx.store.save(claim)
+            self._send_json({
+                "ok": True,
+                "claim_id": claim.claim_id,
+                "action": action,
+                "base_rate_column": None,
+                "production_enabled": False,
+                "rate_mappings": claim.rate_mappings,
+                "item": target,
+            }, 200)
+        except FileNotFoundError as exc:
+            self._send_json({"error": f"claim not found: {exc}"}, 404)
+        except ClaimCipherError as exc:
+            self._send_json({"error": str(exc)}, 500)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"error": f"rate action failed: {exc}"}, 500)
 
     def _handle_extract(self) -> None:
         """POST /api/extract — run Phase 2 extraction on an uploaded PDF.
