@@ -16,11 +16,12 @@ Key management (transparent, no administrator rights, no PowerShell)
   ``CryptUnprotectData`` (``CRYPTPROTECT_UI_FORBIDDEN`` — no UI, no
   elevation). The protected blob is stored at::
 
-      %APPDATA%\\GovClaimStudio\\claim_key.bin
+      %LOCALAPPDATA%\\GovClaimStudio\\claim_key.bin
 
-  i.e. in the current user's application-data directory — **outside** the
-  project and outside ``data/claims``. DPAPI ties the blob to the logged-in
-  Windows user; only that user can unprotect it. No plaintext key is ever
+  i.e. in the current user's local application-data directory —
+  **outside** the project, **outside** the executable folder and outside
+  the claims directory. DPAPI ties the blob to the logged-in Windows
+  user; only that user can unprotect it. No plaintext key is ever
   written next to the encrypted claim files.
 
 * **Non-Windows (development):** the key file lives under
@@ -79,11 +80,12 @@ def set_key(key: Optional[bytes]) -> None:
 
 
 def key_file_path() -> Path:
-    """Location of the protected key file — always outside the project."""
+    """Location of the protected key file — always outside the project
+    and outside the claim files (Phase 10: ``%LOCALAPPDATA%\\
+    GovClaimStudio\\claim_key.bin`` on Windows)."""
     if sys.platform == "win32":
-        appdata = os.environ.get("APPDATA")
-        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
-        return base / "GovClaimStudio" / "claim_key.bin"
+        from .paths import user_data_dir
+        return user_data_dir() / "claim_key.bin"
     xdg = os.environ.get("XDG_CONFIG_HOME")
     base = Path(xdg) if xdg else Path.home() / ".config"
     return base / "govclaim-studio" / "claim_key.bin"

@@ -17,9 +17,13 @@ from typing import Optional
 
 from .crypto import ClaimCipherError, open_record, seal_record
 from .models import CGHSClaim, ClaimDocument, RailwayClaim, SCHEMES
+from .paths import claims_dir
 
 ROOT = Path(__file__).resolve().parent.parent
-CLAIMS_DIR = ROOT / "data" / "claims"
+# Development: repository data/claims (identical to Phases 1-9).
+# Frozen build (Windows portable): %LOCALAPPDATA%\GovClaimStudio\claims
+# so application updates never touch stored claims (Phase 10).
+CLAIMS_DIR = claims_dir()
 
 __all__ = ["ClaimStore", "CLAIMS_DIR", "ClaimCipherError"]
 

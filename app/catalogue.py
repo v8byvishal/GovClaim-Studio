@@ -16,10 +16,15 @@ from pathlib import Path
 from .models import RateCatalogueRecord
 
 ROOT = Path(__file__).resolve().parent.parent
+# Read-only CGHS catalogue: repository data/ in development, bundled
+# alongside the executable in a frozen build (resource_root resolves it).
 CGHS_CATALOGUE_JSON = ROOT / "data" / "catalogue" / "cghs_rates.json"
 # Phase 7: runtime Railway catalogue (user-imported CSV; gitignored — it
 # only exists after an explicit import in this workspace).
-RAILWAY_CATALOGUE_JSON = ROOT / "data" / "catalogue" / "railway_rates.json"
+# Phase 10: inside a frozen build this is writable user data under
+# %LOCALAPPDATA%\GovClaimStudio\catalogue\ — never inside the package.
+from .paths import railway_catalogue_file as _railway_catalogue_file
+RAILWAY_CATALOGUE_JSON = _railway_catalogue_file()
 
 EXPECTED_CGHS_RECORDS = 1998
 RATE_COLUMNS = ("rate_non_nabh", "rate_nabh", "rate_super_speciality")

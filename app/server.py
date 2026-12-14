@@ -20,6 +20,7 @@ workflow. Run:  python -m app.server
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 from decimal import Decimal, InvalidOperation
@@ -1379,18 +1380,77 @@ def _startup_message(server) -> str:
     return f"GovClaim Studio — http://{host}:{port}/ (local only)"
 
 
-def main() -> None:
-    server = create_server()
+def _open_browser(url: str) -> None:
+    """Best-effort default-browser open for the packaged Windows EXE.
+
+    Never fatal: headless or locked-down machines get a clear manual
+    instruction instead of a crash (Phase 10 requirement: show a clear
+    startup or error message).
+    """
+    import webbrowser
+    try:
+        if webbrowser.open(url):
+            return
+    except Exception:
+        pass
+    print(f"  Could not open a browser automatically — open {url} manually.")
+
+
+def main() -> int:
+    """Application entry point (also used by the Windows portable EXE).
+
+    Binds DEFAULT_HOST (127.0.0.1) only — never the hospital network.
+    Inside a frozen build: writes a PID file for STOP_GOVCLAIM_STUDIO.bat
+    and opens the default browser (disable with GOVCLAIM_NO_BROWSER=1).
+    """
+    try:
+        server = create_server()
+    except OSError as exc:
+        in_use = exc.errno in (errno.EADDRINUSE,
+                               getattr(errno, "WSAEADDRINUSE", 10048))
+        if in_use:
+            print("ERROR: port already in use — GovClaim Studio may "
+                  "already be running.")
+            print("       Stop it with STOP_GOVCLAIM_STUDIO.bat, then "
+                  "start again.")
+        else:
+            print(f"ERROR: could not start the local server: {exc}")
+        return 1
+
+    url = f"http://{server.server_address[0]}:{server.server_address[1]}/"
     print(_startup_message(server))
     print(f"  CGHS catalogue : {server.ctx.cghs_catalogue.status['count']} records "
           f"(base column pending confirmation)")
     print(f"  Railway rates  : {server.ctx.railway_catalogue.status['status']}")
+
+    from .paths import is_frozen, pid_file_path
+    pid_path = None
+    if is_frozen():
+        try:
+            pid_path = pid_file_path()
+            pid_path.parent.mkdir(parents=True, exist_ok=True)
+            pid_path.write_text(str(os.getpid()), encoding="ascii")
+        except OSError as exc:
+            pid_path = None
+            print(f"  Warning: could not write PID file ({exc}) — "
+                  "STOP_GOVCLAIM_STUDIO.bat will fall back to the "
+                  "image name.")
+        if not os.environ.get("GOVCLAIM_NO_BROWSER"):
+            _open_browser(url)
+
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nstopping")
-        server.shutdown()
+    finally:
+        server.server_close()
+        if pid_path is not None:
+            try:
+                pid_path.unlink()
+            except OSError:
+                pass
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

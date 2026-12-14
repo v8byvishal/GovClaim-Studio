@@ -44,7 +44,22 @@ __all__ = [
     "build_claim_pdf", "document_meta",
 ]
 
-FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+def _resolve_font_dir() -> str:
+    """DejaVu fonts for the PDF renderer.
+
+    Phase 10: fonts are bundled with the application (``data/fonts`` in
+    the repository, ``<bundle>/data/fonts`` inside a frozen build) so the
+    Windows portable EXE never depends on system fonts. The historical
+    Linux system path remains as a last-resort fallback.
+    """
+    from .paths import resource_root
+    bundled = resource_root() / "data" / "fonts"
+    if (bundled / "DejaVuSans.ttf").is_file():
+        return str(bundled)
+    return "/usr/share/fonts/truetype/dejavu"
+
+
+FONT_DIR = _resolve_font_dir()
 FONT = "DJV"
 
 BANNERS = {

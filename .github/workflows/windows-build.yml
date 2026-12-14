@@ -1,0 +1,85 @@
+# GovClaim Studio — Phase 10: Windows x64 portable build + verification
+#
+# Native Windows build via GitHub Actions (windows-latest). Every Windows
+# claim in PHASE_10_REPORT.md comes from THIS workflow's run:
+#   1. full distributable test suite (tests/private skips when the five
+#      private bill PDFs are absent — never counted as a pass)
+#   2. mandatory DPAPI verification on real Windows
+#   3. PyInstaller onedir build + package assembly + zip/SHA-256
+#   4. packaged-EXE end-to-end (the 13 checks) — started via the shipped
+#      START bat, stopped via the shipped STOP bat
+#
+# Trigger: manually (workflow_dispatch). Optional input create_release
+# attaches the zip to a GitHub Release after a fully green run.
+
+name: Windows Portable Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Attach the verified zip to a GitHub Release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  windows-portable:
+    name: Build + verify portable EXE (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13 x64
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+          cache: pip
+
+      - name: Create venv + install dependencies
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --upgrade pip
+          .venv\Scripts\python.exe -m pip install -r requirements.txt -r packaging\windows\requirements-build.txt
+
+      - name: Test suite (Linux-equivalent gate, run on Windows)
+        run: .venv\Scripts\python.exe -m pytest tests -q --tb=short
+
+      - name: DPAPI verification (mandatory, actual Windows)
+        run: .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_dpapi_windows.py -v --tb=short
+
+      - name: Build portable EXE + assemble ZIP
+        run: |
+          set "PYTHON=%CD%\.venv\Scripts\python.exe"
+          packaging\windows\build_windows.bat
+
+      - name: Packaged-EXE end-to-end (13 checks)
+        run: .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_exe_e2e.py -v --tb=short -s
+
+      - name: Record build facts + checksums in the job summary
+        run: |
+          python -c "import hashlib,pathlib,io; p=pathlib.Path('dist/GovClaim-Studio-Windows-Portable.zip'); h=hashlib.sha256(p.read_bytes()).hexdigest(); info=pathlib.Path('dist/BUILD_INFO.txt').read_text(encoding='utf-8'); s=io.StringIO(); s.write('## GovClaim Studio Windows portable — build results\n\n```\n'); s.write(info); s.write('zip_path      : '+str(p)+'\n'); s.write('zip_size_bytes: '+str(p.stat().st_size)+'\n'); s.write('zip_sha256    : '+h+'\n'); s.write('```\n'); open(r'%GITHUB_STEP_SUMMARY%','a',encoding='utf-8').write(s.getvalue())"
+
+      - name: Upload portable ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GovClaim-Studio-Windows-Portable
+          path: dist/GovClaim-Studio-Windows-Portable.zip
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release (optional)
+        if: ${{ inputs.create_release }}
+        run: |
+          set TAG=phase10-windows-portable
+          gh release view %TAG% --repo %GITHUB_REPOSITORY% >nul 2>&1 || gh release create %TAG% --repo %GITHUB_REPOSITORY% --title "GovClaim Studio — Windows portable (Phase 10)" --notes "Windows x64 portable build verified by the windows-build workflow: test suite, DPAPI checks, and packaged-EXE end-to-end. SHA-256 and size are in BUILD_INFO.txt inside the zip and in the workflow job summary."
+          gh release upload %TAG% dist\GovClaim-Studio-Windows-Portable.zip dist\BUILD_INFO.txt --repo %GITHUB_REPOSITORY% --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
