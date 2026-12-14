@@ -14,3 +14,4 @@ data/claims/*
 
 # Patient-specific audit report — private workspace only, never distributed
 PROJECT_INPUT_AUDIT.md
+data/catalogue/railway_rates.json

@@ -27,7 +27,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .catalogue import CGHSRateCatalogue, RailwayRateCatalogue, RateCatalogueError
+from .catalogue import (CGHSRateCatalogue, RAILWAY_CATALOGUE_JSON,
+                        RailwayRateCatalogue, RateCatalogueError)
 from .models import (
     ClaimDocument,
     FinancialSummary,
@@ -67,10 +68,17 @@ _CONTENT_TYPES = {
 class AppContext:
     """Shared state for the server process."""
 
-    def __init__(self):
+    def __init__(self, railway_catalogue_path=None):
         self.store = ClaimStore()
         self.cghs_catalogue = CGHSRateCatalogue.load()
-        self.railway_catalogue = RailwayRateCatalogue()  # pending — no import
+        # Phase 7: the Railway store loads the user's own imported file
+        # when one exists (env override for isolated tests); otherwise it
+        # stays honestly pending — CGHS data is never substituted.
+        path = (railway_catalogue_path
+                or os.environ.get("GOVCLAIM_RAILWAY_CATALOGUE_PATH")
+                or str(RAILWAY_CATALOGUE_JSON))
+        self.railway_catalogue = RailwayRateCatalogue.load_installed(
+            Path(path))
 
 
 def _money_or_none(value):
@@ -133,20 +141,31 @@ def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
     if raw_portal:
         if not isinstance(raw_portal, str):
             raise ValueError("portal_raw must be a string")
-        # Exact raw retention — never trimmed or rewritten. The parse is
-        # performed server-side with the same conservative parser the
-        # preview endpoint uses (Phase 3).
-        from .portal import apply_portal_corrections, parse_portal
-        parsed = parse_portal(raw_portal)
-        portal_corrections = payload.get("portal_corrections")
-        if portal_corrections is not None:
-            if not isinstance(portal_corrections, list):
-                raise ValueError("portal_corrections must be a list")
-            parsed = apply_portal_corrections(
-                parsed, [c for c in portal_corrections if isinstance(c, dict)])
-        claim.portal_paste = PortalClaimPaste(
-            scheme=scheme, raw_text=raw_portal, **parsed
-        )
+        if scheme == "railway":
+            # Phase 7: no Railway portal sample exists — raw capture only.
+            # The CGHS parser must NEVER run on Railway text; field
+            # mappings stay awaiting_sample instead of being invented.
+            claim.portal_paste = PortalClaimPaste(
+                scheme="railway", raw_text=raw_portal,
+                parse_status="awaiting_sample",
+                mapping_status="awaiting_sample",
+            )
+        else:
+            # Exact raw retention — never trimmed or rewritten. The parse is
+            # performed server-side with the same conservative parser the
+            # preview endpoint uses (Phase 3).
+            from .portal import apply_portal_corrections, parse_portal
+            parsed = parse_portal(raw_portal)
+            portal_corrections = payload.get("portal_corrections")
+            if portal_corrections is not None:
+                if not isinstance(portal_corrections, list):
+                    raise ValueError("portal_corrections must be a list")
+                parsed = apply_portal_corrections(
+                    parsed,
+                    [c for c in portal_corrections if isinstance(c, dict)])
+            claim.portal_paste = PortalClaimPaste(
+                scheme=scheme, raw_text=raw_portal, **parsed
+            )
 
     extraction = payload.get("extraction")
     if extraction is not None:
@@ -179,14 +198,21 @@ def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
     if rate_mappings is not None:
         if not isinstance(rate_mappings, list):
             raise ValueError("rate_mappings must be a list")
-        if rate_mappings and scheme != "cghs":
-            raise ValueError(
-                "rate mappings are CGHS-only — Railway rate matching is "
-                "pending its own catalogue")
         if rate_mappings:
-            from .catalogue import CGHSRateCatalogue
             from .rates import validate_rate_mappings
-            cat = catalogue or CGHSRateCatalogue.load()
+            if scheme == "cghs":
+                from .catalogue import CGHSRateCatalogue
+                cat = catalogue or CGHSRateCatalogue.load()
+            else:
+                # Phase 7: Railway decisions validate against the RAILWAY
+                # catalogue only — CGHS codes can never validate here, and
+                # with no imported catalogue the mappings cannot exist.
+                if catalogue is None or len(catalogue) == 0:
+                    raise ValueError(
+                        "rate mappings require the imported Railway "
+                        "catalogue (pending_catalogue) — CGHS rates are "
+                        "never used for Railway")
+                cat = catalogue
             claim.rate_mappings = validate_rate_mappings(
                 claim.extraction, cat, rate_mappings)
         else:
@@ -315,6 +341,12 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/crosswalk/search":
             self._handle_crosswalk_search()
             return
+        if route == "/api/catalogue/railway/import":
+            self._handle_railway_catalogue_import()
+            return
+        if route == "/api/catalogue/railway/export":
+            self._handle_railway_catalogue_export()
+            return
         if route == "/api/claims":
             self._handle_claim_save()
             return
@@ -343,7 +375,25 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ValueError("body must be a JSON object")
-            claim = build_claim(payload, catalogue=self.ctx.cghs_catalogue)
+            _scheme = payload.get("scheme")
+            _cat = (self.ctx.railway_catalogue if _scheme == "railway"
+                    else self.ctx.cghs_catalogue)
+            claim = build_claim(payload, catalogue=_cat)
+            # Phase 7: a save that OMITS these keys must not wipe decisions
+            # or mappings already recorded on the stored claim (the UI
+            # resends them when loaded; API clients may not). Same-scheme
+            # claims only — a claim id from another scheme never loads.
+            if claim.claim_id and ("duplicate_decisions" not in payload
+                                   or "rate_mappings" not in payload):
+                try:
+                    prior = self.ctx.store.load(claim.scheme, claim.claim_id)
+                except Exception:
+                    prior = None
+                if prior is not None:
+                    if "duplicate_decisions" not in payload:
+                        claim.duplicate_decisions = prior.duplicate_decisions
+                    if "rate_mappings" not in payload:
+                        claim.rate_mappings = prior.rate_mappings
             path = self.ctx.store.save(claim)
             self._send_json({
                 "saved": True,
@@ -385,6 +435,29 @@ class Handler(BaseHTTPRequestHandler):
             text = payload.get("text")
             if not isinstance(text, str):
                 raise ValueError("missing 'text' (string)")
+            scheme = payload.get("scheme") or "cghs"
+            if scheme == "railway":
+                # Phase 7: no Railway portal sample → raw capture status
+                # only. The CGHS parser is never applied to Railway text.
+                self._send_json({
+                    "scheme": "railway",
+                    "parse_status": "awaiting_sample",
+                    "mapping_status": "awaiting_sample",
+                    "rows": [],
+                    "row_count": 0,
+                    "unparsed_lines": 0,
+                    "lines": [],
+                    "fields": [],
+                    "unrecognized": [],
+                    "raw_chars": len(text),
+                    "note": ("No Railway portal sample supplied — the raw "
+                             "text is retained byte-exact by the claim; "
+                             "field mappings are not invented and CGHS "
+                             "mappings are never applied to Railway."),
+                }, 200)
+                return
+            if scheme != "cghs":
+                raise ValueError(f"unknown scheme: {scheme!r}")
             parsed = parse_portal(text)
             corrections = payload.get("portal_corrections")
             if corrections is not None:
@@ -619,20 +692,47 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("body must be a JSON object")
             scheme = payload.get("scheme") or "cghs"
             if scheme == "railway":
-                # complete separation: no CGHS record is ever read here
-                self._send_json({
-                    "scheme": "railway",
-                    "status": self.ctx.railway_catalogue.status.get("status"),
-                    "items": [],
-                    "stats": {},
-                    "classification_stats": {},
-                    "base_rate_column": None,
-                    "production_enabled": False,
-                    "rate_columns": [],
-                    "note": "Railway rate matching pending — catalogue not "
-                            "supplied; no CGHS rates are used and none are "
-                            "fabricated",
-                }, 200)
+                rw = self.ctx.railway_catalogue
+                if len(rw) == 0:
+                    # complete separation: no CGHS record is ever read here
+                    self._send_json({
+                        "scheme": "railway",
+                        "status": rw.status.get("status"),
+                        "items": [],
+                        "stats": {},
+                        "classification_stats": {},
+                        "coverage": {},
+                        "base_rate_column": None,
+                        "production_enabled": False,
+                        "rate_columns": [],
+                        "note": "Railway rate matching pending — catalogue "
+                                "not supplied; no CGHS rates are used and "
+                                "none are fabricated",
+                    }, 200)
+                    return
+                # Phase 7: match against the USER-IMPORTED Railway
+                # catalogue only. Production stays disabled (no confirmed
+                # base-rate structure).
+                ward = payload.get("ward") or "semi"
+                if ward not in WARD_MULTIPLIERS:
+                    raise ValueError(f"unknown ward: {ward!r}")
+                extraction = payload.get("extraction")
+                if not isinstance(extraction, dict):
+                    raise ValueError("extraction must be an object")
+                mappings = payload.get("rate_mappings") or []
+                if not isinstance(mappings, list):
+                    raise ValueError("rate_mappings must be a list")
+                analysis = match_extraction(extraction, rw,
+                                            rate_mappings=mappings,
+                                            ward=ward)
+                analysis["scheme"] = "railway"
+                analysis["catalogue"] = rw.status
+                analysis["rate_columns"] = list(rw.columns)
+                analysis["note"] = (
+                    "Railway catalogue match — original columns preserved; "
+                    "production calculation disabled until the Railway "
+                    "base-rate structure is inspected and confirmed")
+                self._send_json(analysis, 200)
                 return
             if scheme != "cghs":
                 raise ValueError(f"unknown scheme: {scheme!r}")
@@ -669,11 +769,21 @@ class Handler(BaseHTTPRequestHandler):
         from .rates import match_extraction
         from .models import _now_iso
         try:
-            if scheme != "cghs":
-                self._send_json({
-                    "error": "Railway rate matching is pending its own "
-                             "catalogue — CGHS mappings do not apply",
-                }, 409)
+            # Scheme selection: Railway decisions may only ever validate
+            # against the imported RAILWAY catalogue (CGHS is forbidden);
+            # the crosswalk workbench remains CGHS-only.
+            if scheme == "cghs":
+                catalogue = self.ctx.cghs_catalogue
+            elif scheme == "railway":
+                if len(self.ctx.railway_catalogue) == 0:
+                    self._send_json({
+                        "error": "Railway rate matching is pending its own "
+                                 "catalogue — CGHS mappings do not apply",
+                    }, 409)
+                    return
+                catalogue = self.ctx.railway_catalogue
+            else:
+                self._send_json({"error": "unknown scheme"}, 404)
                 return
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0 or length > 1_000_000:
@@ -693,6 +803,12 @@ class Handler(BaseHTTPRequestHandler):
             via = str(body.get("via") or "match")
             if via not in ("match", "crosswalk"):
                 raise ValueError("via must be match|crosswalk")
+            if scheme == "railway" and via != "match":
+                self._send_json({
+                    "error": "the crosswalk workbench is CGHS-only — "
+                             "Railway mappings come only from Railway "
+                             "match candidates"}, 409)
+                return
 
             claim = self.ctx.store.load(scheme, claim_id)
             if claim.extraction is None:
@@ -700,7 +816,7 @@ class Handler(BaseHTTPRequestHandler):
                     {"error": "claim has no extraction snapshot"}, 409)
                 return
             analysis = match_extraction(
-                claim.extraction, self.ctx.cghs_catalogue,
+                claim.extraction, catalogue,
                 rate_mappings=claim.rate_mappings,
                 ward=claim.ward_category or "semi")
             key = (ref.get("dept_index"), ref.get("item_index"))
@@ -763,7 +879,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not code:
                     raise ValueError("catalogue_code is required to approve")
                 try:
-                    record = self.ctx.cghs_catalogue.get(code)
+                    record = catalogue.get(code)
                 except KeyError:
                     self._send_json({"error": f"unknown catalogue code {code}"},
                                     400)
@@ -801,11 +917,11 @@ class Handler(BaseHTTPRequestHandler):
                 entry = _base_entry("approved")
                 entry["catalogue_code"] = code
                 entry["catalogue_description"] = record.description
-                entry["catalogue_rates"] = {
-                    "rate_non_nabh": record.rate_non_nabh_raw,
-                    "rate_nabh": record.rate_nabh_raw,
-                    "rate_super_speciality": record.rate_super_speciality_raw,
-                }
+                # Phase 7: CGHS records keep the three printed columns;
+                # Railway records keep their ORIGINAL imported headers and
+                # cell text — never renamed to CGHS column names.
+                from .rates import _rates_of
+                entry["catalogue_rates"] = _rates_of(record)
                 entry["catalogue_speciality"] = record.speciality
                 entry["approved_at"] = now
                 entry["method"] = ("crosswalk_manual" if via == "crosswalk"
@@ -878,6 +994,98 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, 400)
         except Exception as exc:
             self._send_json({"error": f"rate action failed: {exc}"}, 500)
+
+    # ------------------------------------------------------------------
+    # Phase 7 — Railway rate catalogue import / export (independent)
+    # ------------------------------------------------------------------
+    def _handle_railway_catalogue_import(self) -> None:
+        """POST /api/catalogue/railway/import — controlled CSV import of
+        the user's OWN Railway rate list.
+
+        Body: {"csv_text": str, "source": str?, "column_map":
+        {code?, description?, speciality?}?, "commit": bool}. Preview
+        (default) validates and reports without storing; commit imports
+        only clean rows — duplicates and conflicts are reported and
+        skipped, never auto-resolved, and the base-rate structure is
+        never assumed (base_rate_column stays None).
+        """
+        from .models import _now_iso
+        from .railway_rates import (apply_import, parse_railway_csv,
+                                    preview_import)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 5_000_000:
+                raise ValueError("missing or oversized body")
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+            csv_text = body.get("csv_text")
+            if not isinstance(csv_text, str):
+                raise ValueError("csv_text is required")
+            commit = bool(body.get("commit"))
+            source = str(body.get("source") or "manual upload").strip() \
+                or "manual upload"
+            column_map = body.get("column_map")
+            if column_map is not None and not isinstance(column_map, dict):
+                raise ValueError("column_map must be an object")
+
+            now = _now_iso()
+            parsed = parse_railway_csv(csv_text)
+            preview = preview_import(
+                parsed, column_map, self.ctx.railway_catalogue,
+                source=source, now=now)
+            if not commit:
+                self._send_json({
+                    "commit": False,
+                    "preview": preview,
+                    "catalogue": self.ctx.railway_catalogue.status,
+                    "note": "preview only — nothing imported; duplicate "
+                            "and conflicting rows are never auto-resolved",
+                }, 200)
+                return
+            result = apply_import(preview, self.ctx.railway_catalogue,
+                                  source=source, now=now)
+            self._send_json({
+                "commit": True,
+                "preview": preview,
+                "applied": result["applied"],
+                "skipped": result["skipped"],
+                "catalogue": self.ctx.railway_catalogue.status,
+                "note": "imported with original columns preserved — "
+                        "base-rate structure unconfirmed, production "
+                        "calculations remain disabled",
+            }, 200)
+        except (ValueError, TypeError, json.JSONDecodeError,
+                RateCatalogueError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json(
+                {"error": f"railway catalogue import failed: {exc}"}, 500)
+
+    def _handle_railway_catalogue_export(self) -> None:
+        """POST /api/catalogue/railway/export — export the validated,
+        imported Railway records (original columns kept)."""
+        from .railway_rates import export_records_csv
+        try:
+            if len(self.ctx.railway_catalogue) == 0:
+                self._send_json({
+                    "error": "Railway catalogue is pending — nothing to "
+                             "export yet"},
+                    409)
+                return
+            csv_text, n = export_records_csv(self.ctx.railway_catalogue)
+            self._send_json({
+                "csv": csv_text,
+                "rows": n,
+                "columns": list(self.ctx.railway_catalogue.columns),
+                "filename": "railway_catalogue_export.csv",
+                "catalogue": self.ctx.railway_catalogue.status,
+            }, 200)
+        except (ValueError, RateCatalogueError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json(
+                {"error": f"railway catalogue export failed: {exc}"}, 500)
 
     def _handle_crosswalk_search(self) -> None:
         """POST /api/crosswalk/search — stateless search across the

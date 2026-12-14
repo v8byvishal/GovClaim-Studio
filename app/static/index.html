@@ -321,8 +321,11 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
             </div>
             <div style="height:1px;background:var(--line);margin:17px 0"></div>
             <div class="card-head"><div><div class="eyebrow">Rate input</div><div class="card-title">Semi-Private rate list</div><div class="card-desc">Upload your Semi-Private base rate list. It will be used for the three procedure-rate options below.</div></div><span class="tag gold">User supplied rates</span></div>
-            <input id="rwRateFile" type="file" accept=".pdf,.xlsx,.xls,.csv,.xlsm" hidden>
-            <div class="rate-upload"><div class="rate-icon">▤</div><div><strong id="rwRateTitle">No rate list selected</strong><small id="rwRateSub">PDF, Excel or CSV · Rate import backend pending</small></div><button class="btn small" id="rwChooseRate">Upload rate list</button></div>
+            <input id="rwRateFile" type="file" accept=".csv" hidden>
+            <div class="rate-upload"><div class="rate-icon">▤</div><div><strong id="rwRateTitle">No Railway rate list selected</strong><small id="rwRateSub">CSV only · import preview required · no rate is guessed or fabricated</small></div><button class="btn small" id="rwChooseRate">Choose rate CSV</button></div>
+            <div class="btn-row" style="margin-top:9px"><button class="btn small" id="rwImportBtn">Preview import</button><button class="btn small" id="rwImportCommit" disabled>Commit import</button><button class="btn small" id="rwExportRates" disabled>Export validated records</button></div>
+            <div id="rwImportView" class="dup-empty" style="margin-top:9px">No import preview yet. Choose your own Railway rate CSV and click “Preview import” — duplicates and conflicts are reported, never auto-resolved.</div>
+            <div class="helper" style="margin-top:7px">Need the format? <a href="/static/railway_rates_template.csv" download>Download the Railway import template (CSV)</a> — required columns: <code>code</code>, <code>description</code>; any further columns are preserved with their original headers.</div>
             <div style="height:1px;background:var(--line);margin:17px 0"></div>
             <div class="rate-layout"><div><div class="card-title">Ward category</div><div class="card-desc">Select the category for this claim. The selected percentage applies to procedures only. Each scheme keeps its own rate-list import.</div></div>
               <div class="ward-selector" role="group" aria-label="Ward category">
@@ -373,7 +376,8 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
         <section class="card" style="margin-top:14px">
           <div class="card-head"><div><div class="eyebrow">Review & combine</div><div class="card-title">Duplicate medicine / consumable review</div><div class="card-desc">Same product and compatible specifications can be reviewed for merging. Different PMIS references alone do not prevent a candidate.</div></div><span class="tag gold">Approval required</span></div>
           <div class="duplicate-layout"><div class="dup-info"><strong>Identity comparison</strong><p>Compare item code, medicine name, ingredient, strength, form, pack and unit. Preserve original amounts and source rows.</p></div><div class="dup-info"><strong>Safe merge controls</strong><p>Side-by-side preview · approve or reject · undo · separate payer categories · original-row history.</p></div></div>
-          <div class="dup-empty" style="margin-top:10px" id="rwDupEmpty">Duplicate candidates will appear after the department extraction backend is connected.</div>
+          <div class="btn-row" style="margin-top:9px"><button class="btn small" id="rwDupBtn">Analyze possible duplicates</button></div>
+          <div class="dup-empty" style="margin-top:10px" id="rwDupEmpty">Duplicate candidates will appear here after analysis — approve or reject every candidate manually; nothing is merged automatically.</div>
         </section>
 
         <section class="card" style="margin-top:14px">
@@ -384,12 +388,15 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
             <div class="metric"><label>Payer payable</label><strong id="rwPayerTotal">—</strong><small>From payer section</small></div>
             <div class="metric"><label>Patient payable</label><strong id="rwPatientTotal">—</strong><small>From patient section</small></div>
           </div>
-          <div class="review-bar"><div><strong>Backend integration pending</strong><span>PDF extraction, rate matching, reconciliation and final document rendering are the next implementation tasks.</span></div><span class="tag gold">UI starter</span></div>
+          <div class="review-bar" id="rwReviewBar"><div><strong>Railway review</strong><span>Load or save a draft to review patient, financial, department, duplicate, portal and catalogue status in one place.</span></div><span class="tag gold">Review required</span></div>
+          <div id="rwReviewView" style="margin-top:11px"></div>
         </section>
 
         <section class="card" style="margin-top:14px">
-          <div class="card-head"><div><div class="eyebrow">Rate matching</div><div class="card-title">Railway rate matching</div><div class="card-desc">The Railway catalogue has not been supplied. No CGHS catalogue record is ever used for Railway, and no Railway rate is fabricated.</div></div><span class="tag" id="rwRateTag">Pending catalogue</span></div>
+          <div class="card-head"><div><div><div class="eyebrow">Rate matching</div><div class="card-title">Railway rate matching</div><div class="card-desc">Matches run only against your imported Railway catalogue. No CGHS catalogue record is ever used for Railway, and no Railway rate is fabricated. Production calculations stay disabled until the Railway base-rate structure is confirmed.</div></div></div><span class="tag" id="rwRateTag">Pending catalogue</span></div>
+          <div class="btn-row" style="margin-top:9px"><button class="btn small" id="rwMatchBtn">Run match against imported catalogue</button></div>
           <div class="dup-empty" style="margin-top:6px" id="rwRateStatus">Rate matching status: pending — waiting for a real Railway catalogue input.</div>
+          <div id="rwMatchView" style="margin-top:9px"></div>
         </section>
 
         <div class="bottom-actions"><div><strong>Railway claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small></div><div class="btn-row"><button class="btn" id="rwPreviewClaim">Preview layout</button><button class="btn" id="rwSaveDraft">Save draft</button><button class="btn primary gold" id="rwGenerateClaim" disabled title="Connect the final PDF backend first">Generate final PDF</button></div></div>
@@ -436,32 +443,13 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
     document.querySelectorAll('.nav-btn').forEach(x => x.classList.toggle('active', x === btn));
     pages.forEach(p => { const el = $('page-'+p); if (el) el.classList.toggle('active', p === page); });
     $('breadcrumb').textContent = labels[page] || page;
+    if((page==='cghs'||page==='railway') && window.GCSX && window.GCSX.setScheme){ window.GCSX.setScheme(page); }
   }));
   document.querySelectorAll('[data-jump]').forEach(btn => btn.addEventListener('click', () => document.querySelector(`[data-page="${btn.dataset.jump}"]`)?.click()));
 
   function scopedId(scheme, id){ return scheme === 'cghs' ? id : 'rw' + id[0].toUpperCase() + id.slice(1); }
   function el(scheme,id){ return $(scopedId(scheme,id)); }
   function pageEl(scheme){ return $('page-'+scheme); }
-  function parsePortalText(raw){
-    const lines=raw.replace(/\r/g,'').split('\n').map(x=>x.trim()).filter(Boolean);
-    if(!lines.length)return {rows:[],unparsed:0};
-    const split=line=>line.includes('\t')?line.split('\t'):line.split(/\s{2,}/);
-    const matrix=lines.map(split);
-    const headerIndex=matrix.findIndex(row=>row.some(c=>/description|service name|procedure|item name/i.test(c))&&row.some(c=>/amount|rate|qty|quantity/i.test(c)));
-    let rows=[]; let start=0; let cols={code:-1,description:-1,qty:-1,rate:-1,amount:-1};
-    if(headerIndex>=0){const h=matrix[headerIndex].map(x=>x.toLowerCase());cols.code=h.findIndex(x=>/code|id|sl\.?\s*no/.test(x));cols.description=h.findIndex(x=>/description|service name|procedure|item name/.test(x));cols.qty=h.findIndex(x=>/qty|quantity/.test(x));cols.rate=h.findIndex(x=>/rate|tariff/.test(x));cols.amount=h.findIndex(x=>/amount|total/.test(x));start=headerIndex+1;}
-    for(let i=start;i<matrix.length;i++){
-      const cells=matrix[i]; if(cells.length<2)continue;
-      const get=(idx,fallback='')=>idx>=0?(cells[idx]||'').trim():fallback;
-      const numeric=cells.filter(c=>/^-?[\d,]+(?:\.\d{1,2})?$/.test(c.replace(/[₹ ]/g,'')));
-      const desc=get(cols.description,cells.length>1?cells.slice(1,-2).join(' ').trim():cells[0]);
-      const amountRaw=get(cols.amount,numeric.length?numeric[numeric.length-1]:'');
-      const amount=Number(amountRaw.replace(/[₹,\s]/g,''));
-      if(!desc || !Number.isFinite(amount))continue;
-      rows.push({code:get(cols.code,cells[0]),description:desc,qty:get(cols.qty,''),rate:get(cols.rate,''),amount});
-    }
-    return {rows,unparsed:Math.max(0,lines.length-(headerIndex>=0?headerIndex+1:0)-rows.length)};
-  }
   function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
   const wardNotes={
@@ -493,7 +481,96 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
 
     const rateInput=el(scheme,'rateFile');
     el(scheme,'chooseRate').addEventListener('click',()=>rateInput.click());
-    rateInput.addEventListener('change',()=>{const f=rateInput.files[0];if(!f)return;el(scheme,'rateTitle').textContent=f.name;el(scheme,'rateSub').textContent=(f.size/1024/1024).toFixed(2)+' MB · Selected locally · Import backend pending';toast(`${labels[scheme]} semi-private rate list selected.`);});
+    rateInput.addEventListener('change',()=>{
+      const f=rateInput.files[0];if(!f)return;
+      if(scheme==='railway'){
+        if(!f.name.toLowerCase().endsWith('.csv')){ toast('Railway rate import accepts CSV only — XLSX/PDF are not supported by the installed dependencies.'); rateInput.value=''; return; }
+        el(scheme,'rateTitle').textContent=f.name;
+        el(scheme,'rateSub').textContent=(f.size/1024).toFixed(1)+' KB · CSV selected · click “Preview import” (nothing is imported yet)';
+        const cv=$('rwImportCommit'); if(cv) cv.disabled=true;
+        toast('Railway rate CSV selected — preview the import before committing.');
+        return;
+      }
+      el(scheme,'rateTitle').textContent=f.name;el(scheme,'rateSub').textContent=(f.size/1024/1024).toFixed(2)+' MB · Selected locally · Import backend pending';toast(`${labels[scheme]} semi-private rate list selected.`);
+    });
+
+    if(scheme==='railway'){
+      /* Phase 7 — Railway catalogue import / match / duplicates.
+         Everything here talks to Railway-only endpoints; the CGHS
+         crosswalk workbench and CGHS duplicate/rate flows are never
+         reachable from this block. */
+      const impBtn=$('rwImportBtn'), commitBtn=$('rwImportCommit'), expBtn=$('rwExportRates'), impView=$('rwImportView');
+      let pendingImport=null;
+      if(impBtn) impBtn.addEventListener('click', async ()=>{
+        const f=rateInput.files[0];
+        if(!f){ toast('Choose a Railway rate CSV first.'); return; }
+        try{
+          const csvText=await f.text();
+          const res=await window.GCSX.api('/api/catalogue/railway/import',{csv_text:csvText, source:f.name, commit:false});
+          pendingImport={csvText:csvText, source:f.name};
+          const s=res.preview.summary;
+          const rows=res.preview.rows.slice(0,50).map(r=>'<tr><td>'+r.row_no+'</td><td class="mono">'+esc(r.code||'—')+'</td><td>'+esc(r.description||'')+'</td><td><span class="tag '+(r.status==='ok'?'green':(r.status==='conflict'?'purple':'gold'))+'">'+esc(r.status)+'</span></td><td class="helper">'+esc((r.issues||[]).join('; ')||'')+'</td></tr>').join('');
+          impView.innerHTML='<div class="section-toolbar"><strong style="font-size:10px">Import preview — '+esc(res.preview.source)+'</strong><span class="tag">ok '+s.ok+' · dup '+s.duplicate+' · conflict '+s.conflict+' · invalid '+s.invalid+'</span></div><div class="table-wrap"><table><thead><tr><th>Row</th><th>Code</th><th>Description</th><th>Status</th><th>Issues</th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" class="empty-cell">No rows</td></tr>')+'</tbody></table></div><div class="helper" style="margin-top:6px">'+esc(res.note)+'</div>';
+          commitBtn.disabled = !(s.will_import>0);
+          toast('Preview: '+s.will_import+' row(s) importable — duplicates/conflicts are never auto-resolved.');
+        }catch(e){ toast('Preview failed: '+(e&&e.message||e)); }
+      });
+      if(commitBtn) commitBtn.addEventListener('click', async ()=>{
+        if(!pendingImport){ toast('Run the preview first.'); return; }
+        try{
+          const res=await window.GCSX.api('/api/catalogue/railway/import',{csv_text:pendingImport.csvText, source:pendingImport.source, commit:true});
+          pendingImport=null; commitBtn.disabled=true;
+          impView.innerHTML+='<div class="helper" style="margin-top:6px"><strong>Committed:</strong> '+res.applied+' imported, '+res.skipped+' skipped. '+esc(res.note)+'</div>';
+          window.GCSX.updateRwCatalogueStatus && window.GCSX.updateRwCatalogueStatus(res.catalogue);
+          toast('Railway catalogue: '+res.applied+' record(s) imported with original columns preserved.');
+        }catch(e){ toast('Import failed: '+(e&&e.message||e)); }
+      });
+      if(expBtn) expBtn.addEventListener('click', async ()=>{
+        try{
+          const res=await window.GCSX.api('/api/catalogue/railway/export',{});
+          const blob=new Blob([res.csv],{type:'text/csv;charset=utf-8'});
+          const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+          a.download=res.filename||'railway_catalogue_export.csv';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+          toast('Exported '+res.rows+' validated Railway record(s).');
+        }catch(e){ toast('Export failed: '+(e&&e.message||e)); }
+      });
+      const matchBtn=$('rwMatchBtn');
+      if(matchBtn) matchBtn.addEventListener('click', async ()=>{
+        const st=state.railway;
+        if(!st||!st.data){ toast('Extract a hospital PDF first.'); return; }
+        const wbtn=document.querySelector('#page-railway [data-ward].active');
+        const ward=wbtn?wbtn.getAttribute('data-ward'):'semi';
+        try{
+          const res=await window.GCSX.api('/api/rates/match',{scheme:'railway', extraction:st.data, ward:ward, rate_mappings:rwState.mappings||[]});
+          window.GCSX.renderRWMatch && window.GCSX.renderRWMatch(res);
+          if(rwState.claimId){
+            const c=await window.GCSX.api('/api/claims/railway/'+encodeURIComponent(rwState.claimId));
+            if(c&&c.claim_id) window.GCSX.renderRWReview && window.GCSX.renderRWReview(c);
+          }
+          toast(res.status==='pending_catalogue'
+            ? 'Railway catalogue pending — matching is disabled until you import your own list.'
+            : 'Matched against the imported Railway catalogue — production calculation stays disabled.');
+        }catch(e){ toast('Match failed: '+(e&&e.message||e)); }
+      });
+      const dupBtn=$('rwDupBtn');
+      if(dupBtn) dupBtn.addEventListener('click', async ()=>{
+        const st=state.railway;
+        if(!st||!st.data){ toast('Extract a hospital PDF first.'); return; }
+        if(!rwState.claimId){ toast('Save the draft first — duplicate review runs on the saved Railway claim.'); return; }
+        try{
+          /* Stateless deterministic analysis on THIS claim's Railway
+             extraction (same tested engine as CGHS — fed Railway rows
+             only; no CGHS claim data is read). Decisions are recorded on
+             the Railway claim via the claim-scoped endpoint. */
+          const res=await window.GCSX.api('/api/duplicates/analyze',{extraction:st.data});
+          rwState.dupAnalysis=res;
+          window.GCSX.renderRwDup && window.GCSX.renderRwDup();
+          toast((res.groups&&res.groups.length)? res.groups.length+' duplicate candidate group(s) — every decision is manual.' : 'No duplicate candidates found.');
+        }catch(e){ toast('Duplicate analysis failed: '+(e&&e.message||e)); }
+      });
+    }
 
     pageEl(scheme).querySelectorAll('[data-ward]').forEach(btn=>btn.addEventListener('click',()=>{
       pageEl(scheme).querySelectorAll('[data-ward]').forEach(x=>x.classList.toggle('active',x===btn));
@@ -507,12 +584,15 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
         if(window.GCSX && window.GCSX.parsePortal){ await window.GCSX.parsePortal(); }
         return;
       }
-      const raw=el(scheme,'portalPaste').value;const result=parsePortalText(raw);
-      el(scheme,'portalFeedback').textContent=result.rows.length?`${result.rows.length} candidate rows detected. Review the scheme-specific parser mapping before production use. ${result.unparsed} lines were not recognized.`:'No structured rows detected. Original text is retained in this UI session; connect the scheme-specific parser.';
-      el(scheme,'portalFeedback').style.color=result.rows.length?'var(--green)':'var(--amber)';
-      el(scheme,'portalRows').innerHTML=result.rows.slice(0,60).map(r=>`<tr><td class="mono">${escapeHtml(r.code)}</td><td>${escapeHtml(r.description)}</td><td>${escapeHtml(r.qty)}</td><td>${escapeHtml(r.rate)}</td><td>${money(r.amount)}</td></tr>`).join('')||'<tr><td colspan="5" class="empty-cell">No preview rows detected</td></tr>';
-      el(scheme,'portalPreview').style.display='block';el(scheme,'portalRowCount').textContent=result.rows.length+' rows';
-      el(scheme,'portalTotal').textContent=result.rows.length?money(result.rows.reduce((a,b)=>a+b.amount,0)):'—';
+      const raw=el(scheme,'portalPaste').value;
+      /* Phase 7 — Railway portal: raw capture ONLY. No parser is invented
+         (no sample was supplied), unknown content is preserved byte-exact,
+         and CGHS field mappings are never applied to Railway text. */
+      el(scheme,'portalFeedback').innerHTML='<span class="tag gold">AWAITING RAILWAY PORTAL SAMPLE</span> Field mappings are not invented — '+raw.length+' character(s) are kept exactly as pasted and stored with the claim. CGHS mappings are never applied to Railway.';
+      el(scheme,'portalFeedback').style.color='var(--amber)';
+      el(scheme,'portalRows').innerHTML='<tr><td colspan="5" class="empty-cell">No Railway portal sample supplied — row parsing is not attempted.</td></tr>';
+      el(scheme,'portalPreview').style.display='block';el(scheme,'portalRowCount').textContent='0 rows';
+      el(scheme,'portalTotal').textContent='—';
     });
     el(scheme,'clearPaste').addEventListener('click',()=>{el(scheme,'portalPaste').value='';el(scheme,'portalPreview').style.display='none';el(scheme,'portalFeedback').textContent='No claim rows parsed yet.';el(scheme,'portalTotal').textContent='—';if(scheme==='cghs'&&window.GCSX&&window.GCSX.resetPortal){window.GCSX.resetPortal();}toast('Paste area cleared.');});
 
@@ -657,6 +737,15 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   const el = (scheme,id) => $(sid(scheme,id));
   const schemes = ['cghs','railway'];
   const state = {};   // scheme -> {data, originals:{inputId: value}}
+  /* Phase 7 — active billing scheme for open/save routing. The saved-claims
+     Open button sets this per row so Railway drafts never open as CGHS. */
+  let scheme = 'cghs';
+  function setScheme(s){ if(s==='cghs'||s==='railway') scheme=s; }
+  /* Phase 7 — Railway-only working state (never shares CGHS decisions,
+     mappings or analysis; CGHS dupState/rateState stay untouched). */
+  const rwState = {claimId: null, mappings: [], mappingsLoaded: false,
+                   dupDecisions: [], dupAnalysis: null, analysis: null,
+                   catalogue: null};
   /* Phase 3 — portal paste (CGHS only; Railway keeps its existing flow) */
   const portalState = {cghs: {parsed: null, corrections: []}};
   /* Phase 3 — loaded-draft history: top-level corrections + source conflicts */
@@ -866,6 +955,13 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       if(window.GCSX.renderDraftReview) window.GCSX.renderDraftReview();
       if(window.GCSX.analyzeDuplicates) window.GCSX.analyzeDuplicates();  // Phase 4 (analysis only — never merges)
       if(window.GCSX.analyzeRates) window.GCSX.analyzeRates();            // Phase 5 (analysis only — never computes)
+    }
+    if(scheme==='railway' && window.GCSX){
+      /* Phase 7 — Railway: its own review surface; no CGHS analysis,
+         no CGHS rates, no CGHS duplicate engine is ever triggered. */
+      if(window.GCSX.renderRWReview) window.GCSX.renderRWReview(null);
+      if(window.GCSX.renderRwDup) window.GCSX.renderRwDup();
+      toast('Railway extraction applied — review, duplicates and matching are Railway-only.');
     }
     /* live correction tracking */
     Object.keys(originals).forEach(id=>{
@@ -1129,7 +1225,52 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   }
 
   async function openClaim(claimId){
-    if(scheme!=='cghs'){ return; }   // Open is only offered for CGHS drafts
+    if(scheme==='railway'){
+      /* Phase 7 — Railway drafts open into the Railway workspace only:
+         Railway patient/finance/portal/duplicate/mapping state, never the
+         CGHS review surface. */
+      try{
+        const r=await fetch('api/claims/railway/'+encodeURIComponent(claimId),{headers:{'Accept':'application/json'}});
+        const c=await r.json().catch(()=>({}));
+        if(!r.ok || !c.claim_id){ toast('Could not open claim: '+(c.error||('HTTP '+r.status))); return; }
+        if(c.extraction) applyExtraction('railway', c.extraction);
+        const put=(id,v)=>{const n=$(id); if(n && v!=null && String(v)!=='') n.value=String(v);};
+        if(c.patient){
+          put('rwPatientName',c.patient.patient_name); put('rwUhid',c.patient.uhid);
+          put('rwIpNumber',c.patient.ip_number); put('rwPatientAge',c.patient.age);
+          put('rwPatientSex',c.patient.sex); put('rwDoa',c.patient.doa);
+          put('rwDod',c.patient.dod); put('rwDoctor',c.patient.doctor);
+          put('rwSpeciality',c.patient.speciality); put('rwWardBed',c.patient.ward_bed);
+        }
+        if(c.bill){ put('rwBillNumber',c.bill.bill_number); put('rwBillDate',c.bill.bill_date); }
+        if(c.finance){
+          put('rwServiceAmount',c.finance.service_amount); put('rwTotalPayable',c.finance.total_payable);
+          put('rwAuthorizationAmount',c.finance.authorization_amount); put('rwDepositTotal',c.finance.deposit_total);
+          put('rwToPayTotal',c.finance.to_pay_total); put('rwNetPayable',c.finance.net_payable);
+        }
+        const ta=$('rwPortalPaste');
+        if(ta && c.portal_paste && typeof c.portal_paste.raw_text==='string') ta.value=c.portal_paste.raw_text;
+        rwState.claimId=claimId;
+        rwState.mappings=c.rate_mappings||[];
+        rwState.mappingsLoaded=true;
+        rwState.dupDecisions=c.duplicate_decisions||[];
+        rwState.dupAnalysis=null;
+        try{
+          const cat=await fetch('api/catalogue/railway').then(x=>x.json()).catch(()=>null);
+          if(cat && cat.status){ rwState.catalogue=cat; if(window.GCSX.updateRwCatalogueStatus) window.GCSX.updateRwCatalogueStatus(cat); }
+        }catch(e){ /* catalogue status is advisory */ }
+        renderRWReview(c);
+        renderRwDup();
+        document.querySelectorAll('.nav-btn').forEach(x=>
+          x.classList.toggle('active', x.getAttribute('data-page')==='railway'));
+        ['cghs','railway','saved','settings'].forEach(p=>{
+          const pageEl2=$('page-'+p); if(pageEl2) pageEl2.classList.toggle('active', p==='railway');
+        });
+        toast('Opened Railway draft '+c.claim_id+' — Railway data only.');
+      }catch(e){ toast('Open failed: '+(e&&e.message||e)); }
+      return;
+    }
+    if(scheme!=='cghs'){ return; }
     try{
       const r=await fetch('api/claims/cghs/'+encodeURIComponent(claimId),{headers:{'Accept':'application/json'}});
       const d=await r.json().catch(()=>({}));
@@ -1918,6 +2059,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   const savedListEl=$('savedList');
   if(savedListEl) savedListEl.addEventListener('click', e=>{
     const btn=e.target.closest('[data-open-claim]'); if(!btn) return;
+    const sch=btn.getAttribute('data-scheme')||'cghs';
+    if(window.GCSX && window.GCSX.setScheme) window.GCSX.setScheme(sch);
     openClaim(btn.getAttribute('data-open-claim'));
   });
 
@@ -1954,10 +2097,12 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         corrections,
         /* Phase 4: review decisions + merge audit travel with the draft
            (server re-validates every approved merge against the rules) */
-        duplicate_decisions: (scheme==='cghs' && dupState.decisions.length) ? dupState.decisions : undefined,
+        duplicate_decisions: (scheme==='cghs' && dupState.decisions.length) ? dupState.decisions
+          : (scheme==='railway' && rwState.dupDecisions.length) ? rwState.dupDecisions : undefined,
         /* Phase 5: manual catalogue mappings travel with the draft
            (server re-validates every mapping against a fresh match) */
-        rate_mappings: (scheme==='cghs' && rateState.mappings.length) ? rateState.mappings : undefined,
+        rate_mappings: (scheme==='cghs' && rateState.mappings.length) ? rateState.mappings
+          : (scheme==='railway' && rwState.mappings.length) ? rwState.mappings : undefined,
         /* Phase 6: crosswalk import audit log (batch provenance) */
         crosswalk_imports: (scheme==='cghs' && xwState.imports.length) ? xwState.imports : undefined
       };
@@ -1976,12 +2121,204 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         renderRates();
         renderXw();
       }
+      if(scheme==='railway'){
+        /* Phase 7 — Railway save: record the Railway claim id in Railway
+           state only (CGHS dup/rate claim ids are never touched). */
+        rwState.claimId = data.claim_id;
+        try{
+          const c=await window.GCSX.api('api/claims/railway/'+encodeURIComponent(data.claim_id));
+          if(c && c.claim_id){
+            rwState.mappings=c.rate_mappings||[];
+            rwState.dupDecisions=c.duplicate_decisions||[];
+            renderRWReview(c);
+            renderRwDup();
+          }
+        }catch(e){ /* review refresh is best-effort after save */ }
+      }
       toast('Draft saved locally · '+String(data.scheme).toUpperCase()+' · '+data.claim_id+extra);
       window.GCS && window.GCS.refreshSaved && window.GCS.refreshSaved();
     }catch(err){ toast('Save failed: '+(err&&err.message||err)); }
   };
   window.GCSX.parsePortal = parsePortal;
   window.GCSX.renderDraftReview = renderDraftReview;
+  /* ================================================================
+     Phase 7 — Railway review surface (scheme-isolated):
+     patient/admission, financial summary, department line items,
+     duplicate decisions, portal raw info, catalogue status, matching
+     panel, unresolved discrepancies, draft persistence. CGHS elements
+     (rev* / dupView / rateCard / xw*) are never written from here.
+     ================================================================ */
+  function updateRwCatalogueStatus(cat){
+    rwState.catalogue = cat || null;
+    const tag=$('rwRateTag'), st=$('rwRateStatus'), exp=$('rwExportRates');
+    if(!tag||!st) return;
+    if(!cat || cat.status==='pending_catalogue'){
+      tag.textContent='Pending catalogue';
+      st.textContent='Rate matching status: pending — no Railway catalogue imported yet. Production calculations are disabled; no CGHS data is substituted.';
+      if(exp) exp.disabled=true;
+      return;
+    }
+    tag.textContent = 'Imported · '+cat.count+' records';
+    tag.className='tag gold';
+    st.innerHTML='<strong>'+esc(cat.count)+'</strong> Railway record(s) · columns: '+esc((cat.columns||[]).join(', ')||'—')+
+      ' · base-rate structure: <strong>not confirmed</strong> (production calculation disabled)'+
+      ' · source: '+esc(cat.source_file||'—')+' · import history: '+esc(String(cat.history_count||0))+
+      '<div class="helper" style="margin-top:4px">'+esc(cat.note||'')+'</div>';
+    if(exp) exp.disabled=false;
+  }
+
+  function renderRWMatch(a){
+    rwState.analysis = a || null;
+    const v=$('rwMatchView'); if(!v) return;
+    if(!a){ v.innerHTML=''; return; }
+    if(a.status==='pending_catalogue'){
+      v.innerHTML='<div class="dup-empty"><span class="tag gold">PENDING CATALOGUE</span> '+esc(a.note||'')+'</div>';
+      updateRwCatalogueStatus(a.catalogue||rwState.catalogue);
+      return;
+    }
+    updateRwCatalogueStatus(a.catalogue||rwState.catalogue);
+    const st=a.stats||{};
+    const matched=(st.matched_exact_code||0)+(st.matched_exact_description||0)+
+      (st.matched_normalized||0)+(st.matched_approved_alias||0)+
+      (st.candidate_similarity||0)+(st.conflict||0);
+    const items=a.items||[];
+    const rows=items.map(it=>{
+      const m=it.match||{}, h=it.hospital||{}, c=it.classification||{}, cal=it.calculation||{};
+      const cands=(m.candidates||[]).map(x=>esc(x.code)+' ('+esc(Object.values(x.rates||{}).join(' / '))+')').join(', ')||'—';
+      return '<tr><td>'+esc((it.ref&&it.ref.department)||'')+'</td><td>'+esc(h.item_name||h.description_raw||'')+'</td><td>'+esc(c.category||'')+'</td><td>'+esc(m.status||'')+'</td><td>'+esc(m.method||'—')+'</td><td>'+esc(cal.status||'')+'</td><td class="mono">'+esc(cands)+'</td></tr>';
+    }).join('');
+    v.innerHTML='<div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Match vs imported Railway catalogue</strong>'+
+      '<span class="tag">'+esc(String(st.procedures||0))+' procedure(s) · '+esc(String(matched))+' matched · '+esc(String(st.unmatched||0))+' unmatched</span></div>'+
+      (rows? '<div class="table-wrap"><table><thead><tr><th>Department</th><th>Item</th><th>Category</th><th>Status</th><th>Tier</th><th>Calculation</th><th>Candidates (original rate columns)</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+           : '<div class="dup-empty">No procedure rows to match yet.</div>')+
+      '<div class="helper" style="margin-top:6px">Production calculation: <strong>'+(a.production_enabled?'enabled':'disabled')+'</strong> — '+esc(a.note||'')+' · rate columns: '+esc((a.rate_columns||[]).join(', ')||'—')+'</div>';
+  }
+
+  function renderRwDup(){
+    const box=$('rwDupEmpty'); if(!box) return;
+    const a=rwState.dupAnalysis;
+    const dec=cid=>(rwState.dupDecisions||[]).find(d=>d.candidate_id===cid)||null;
+    if(!a || !(a.groups||[]).length){
+      if((rwState.dupDecisions||[]).length){
+        box.innerHTML='<div><strong>'+rwState.dupDecisions.length+'</strong> saved decision(s) on this claim:</div>'+
+          rwState.dupDecisions.map(d=>'<div class="helper">· '+esc(d.candidate_id)+' → '+esc(d.decision)+(d.status==='undone'?' (undone)':'')+'</div>').join('')+
+          '<div class="helper" style="margin-top:5px">Run the analysis again to review the candidate groups.</div>';
+      }else{
+        box.innerHTML='No duplicate analysis run yet — click “Analyze possible duplicates” after saving the draft. Nothing is merged automatically.';
+      }
+      return;
+    }
+    box.innerHTML=a.groups.map(g=>{
+      const d=dec(g.candidate_id);
+      const state=d? (d.decision==='approved'? (d.status==='undone'?'approved → undone':'approved') : d.decision) : 'pending';
+      const items=(g.items||[]).map(it=>{
+        const ref=it.ref&&it.ref.dept_index!=null?('D'+it.ref.dept_index+'.'+it.ref.item_index):'—';
+        return '<tr><td class="mono">'+esc(ref)+'</td><td>'+esc(it.item_name||it.description_raw||'')+'</td><td class="mono">'+esc(it.amount||'')+'</td><td>'+esc(it.section||'')+'</td></tr>';
+      }).join('');
+      const actions = (d && d.decision==='approved' && d.status!=='undone')
+        ? '<button class="btn small" data-dup-undo="'+esc(g.candidate_id)+'">Undo</button>'
+        : '<button class="btn small" data-dup-ok="'+esc(g.candidate_id)+'" data-conf="'+esc(g.confidence||'review')+'">Approve merge</button>'+
+          '<button class="btn small" data-dup-no="'+esc(g.candidate_id)+'">Reject</button>';
+      return '<div class="dup-group" style="margin-bottom:10px"><div class="section-toolbar"><strong style="font-size:10px">'+esc(g.candidate_id)+'</strong>'+
+        '<span class="tag '+(g.confidence==='high'?'conf-high':'conf-review')+'">'+esc(g.confidence||'review')+' · '+esc(state)+'</span></div>'+
+        '<div class="table-wrap"><table><thead><tr><th>Ref</th><th>Item</th><th>Amount</th><th>Section</th></tr></thead><tbody>'+items+'</tbody></table></div>'+
+        '<div class="btn-row" style="margin-top:6px">'+actions+'</div></div>';
+    }).join('')+'<div class="helper">Every decision is manual; original rows and merge history are preserved in the Railway claim.</div>';
+    box.querySelectorAll('[data-dup-ok]').forEach(b=>b.addEventListener('click',()=>rwDupDecide('approve',b.getAttribute('data-dup-ok'),b.getAttribute('data-conf'))));
+    box.querySelectorAll('[data-dup-no]').forEach(b=>b.addEventListener('click',()=>rwDupDecide('reject',b.getAttribute('data-dup-no'))));
+    box.querySelectorAll('[data-dup-undo]').forEach(b=>b.addEventListener('click',()=>rwDupDecide('undo',b.getAttribute('data-dup-undo'))));
+  }
+
+  async function rwDupDecide(action, cid, conf){
+    if(!rwState.claimId){ toast('Save the draft first to record duplicate decisions.'); return; }
+    if(action==='approve' && conf==='review'){
+      window.__gcsRwAck = window.__gcsRwAck || {};
+      if(!window.__gcsRwAck[cid]){
+        if(!confirm('Review-confidence candidate: confirm these rows are genuinely the same before approving.')) return;
+        window.__gcsRwAck[cid]=true;
+      }
+    }
+    try{
+      const res=await window.GCSX.api('api/claims/railway/'+encodeURIComponent(rwState.claimId)+'/duplicates',
+        {action:action, candidate_id:cid, note:''});
+      rwState.dupDecisions=res.decisions||[];
+      renderRwDup();
+      toast('Railway duplicate decision recorded: '+action+' · '+cid);
+      const c=await window.GCSX.api('api/claims/railway/'+encodeURIComponent(rwState.claimId));
+      if(c&&c.claim_id) renderRWReview(c);
+    }catch(e){ toast('Decision failed: '+(e&&e.message||e)); }
+  }
+
+  function renderRWReview(d){
+    const v=$('rwReviewView'); if(!v) return;
+    const bar=$('rwReviewBar');
+    if(!d){
+      const st=state.railway;
+      v.innerHTML = (st&&st.data)
+        ? '<div class="helper">Extraction loaded ('+esc(String((st.data.stats&&st.data.stats.item_count)||0))+' items) — save the draft to build the full Railway review (patient · finance · duplicates · portal · catalogue).</div>'
+        : '<div class="helper">No Railway draft loaded yet.</div>';
+      if(bar){ const s=bar.querySelector('span'); if(s) s.textContent = (st&&st.data)? 'Extraction present — save to review' : 'Load or save a Railway draft to review'; }
+      return;
+    }
+    const fv = id => { const n=$(id); return n? String(n.value||'').trim() : ''; };
+    const pats=[['Name',fv('rwPatientName')],['UHID',fv('rwUhid')],['IP no.',fv('rwIpNumber')],
+      ['Age/Sex',[fv('rwPatientAge'),fv('rwPatientSex')].filter(Boolean).join(' · ')],
+      ['DOA',fv('rwDoa')],['DOD',fv('rwDod')],['Doctor',fv('rwDoctor')],['Speciality',fv('rwSpeciality')],
+      ['Ward/Bed',fv('rwWardBed')],['Bill no.',fv('rwBillNumber')]].filter(x=>x[1]);
+    const f=d.finance||{};
+    const fins=[['Service amount',f.service_amount],['Total payable',f.total_payable],
+      ['Authorization',f.authorization_amount],['Deposit total',f.deposit_total],
+      ['To Pay total',f.to_pay_total],['Net payable',f.net_payable],
+      ['Patient share',f.patient_payable],['Payer share',f.payer_payable]].filter(x=>x[1]!=null&&x[1]!=='');
+    const depts=(d.extraction&&d.extraction.departments)||[];
+    let deptRows=0;
+    const deptHtml=depts.map(dp=>(dp.items||[]).map(it=>{
+      deptRows++;
+      return '<tr><td>'+esc(dp.name||'')+'</td><td>'+esc(it.item_name||it.description_raw||'')+'</td><td class="mono">'+esc(it.qty||'')+'</td><td class="mono">'+esc(it.unit_rate||'')+'</td><td class="mono">'+esc(it.amount||'')+'</td><td>'+esc(it.category||'')+'</td></tr>';
+    }).join('')).join('');
+    const dds=d.duplicate_decisions||[];
+    const rms=d.rate_mappings||[];
+    const pp=d.portal_paste;
+    const cat=rwState.catalogue;
+    const warns=((d.extraction&&d.extraction.warnings)||[]).filter(w=>w.severity==='warning'||w.severity==='error');
+    const unresolved=[];
+    if(warns.length) unresolved.push('<div class="rev-issue"><b>'+warns.length+'</b> extraction warning(s)/discrepancy(ies) retained from the source PDF (never auto-resolved)</div>');
+    if(!cat||cat.status==='pending_catalogue') unresolved.push('<div class="rev-issue">Railway rate catalogue pending — matching & production calculations disabled</div>');
+    if(!rms.length) unresolved.push('<div class="rev-issue">No approved Railway rate mappings yet (manual approval required per procedure)</div>');
+    if(pp && pp.parse_status==='awaiting_sample') unresolved.push('<div class="rev-issue">Portal field mappings awaiting a real Railway portal sample (raw text preserved)</div>');
+    v.innerHTML=
+      '<div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Patient & admission</strong><span class="tag purple">Railway</span></div>'+
+      '<div class="finance-grid">'+(pats.length? pats.map(x=>'<div class="metric"><label>'+esc(x[0])+'</label><strong>'+esc(x[1])+'</strong></div>').join('') : '<span class="helper">— no patient fields —</span>')+'</div>'+
+      '<div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Financial summary</strong><span class="tag">originals preserved</span></div>'+
+      '<div class="finance-grid">'+(fins.length? fins.map(x=>'<div class="metric"><label>'+esc(x[0])+'</label><strong>₹'+esc(String(x[1]))+'</strong></div>').join('') : '<span class="helper">— no financial summary —</span>')+'</div>'+
+      '<div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Department line items</strong><span class="tag">'+deptRows+' row(s)</span></div>'+
+      (deptRows? '<div class="table-wrap"><table><thead><tr><th>Department</th><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Category</th></tr></thead><tbody>'+deptHtml+'</tbody></table></div>' : '<div class="helper">— no extraction —</div>')+
+      '<div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Duplicate review</strong><span class="tag gold">'+dds.length+' decision(s)</span></div>'+
+      '<div class="helper">'+(dds.length? dds.map(x=>'· '+esc(x.candidate_id)+' → '+esc(x.decision)+(x.status==='undone'?' (undone)':'')).join('<br>') : '— none recorded —')+'</div>'+
+      '<div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Portal information</strong><span class="tag">'+(pp? esc(pp.parse_status||'stored') : 'none')+'</span></div>'+
+      '<div class="helper">'+(pp? 'Raw text preserved byte-exact ('+String((pp.raw_text||'').length)+' chars) · mappings: '+esc(pp.mapping_status||'—')+' · CGHS mappings are never applied.' : '— no portal paste —')+'</div>'+
+      '<div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Rate catalogue & matching</strong><span class="tag '+(cat&&cat.status==='imported'?'gold':'')+'">'+esc(cat&&cat.status==='imported'? ('imported · '+cat.count+' records') : 'pending_catalogue')+'</span></div>'+
+      '<div class="helper">'+(rms.length? rms.length+' approved mapping(s): '+rms.map(m=>esc(m.catalogue_code||m.code||'')+' ('+esc(m.method||'')+')').join(', ') : '— no approved mappings —')+
+      ' · production calculation: <strong>disabled</strong> until the Railway base-rate structure is confirmed.</div>'+
+      '<div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Unresolved discrepancies</strong><span class="tag gold">'+unresolved.length+'</span></div>'+
+      (unresolved.length? unresolved.join('') : '<div class="helper">— none —</div>')+
+      '<div class="helper" style="margin-top:9px">Draft: '+esc(d.claim_id)+' · saved '+esc(d.updated_at||'—')+' · scheme: '+esc(d.scheme||'railway')+' (Railway-only storage)</div>';
+    if(bar){ const s=bar.querySelector('span'); if(s) s.textContent='Railway review loaded — all sections are Railway-only'; }
+  }
+
+  window.GCSX.api = async function(path, body){
+    const opts={headers:{'Accept':'application/json'}};
+    if(body!==undefined){ opts.method='POST'; opts.headers['Content-Type']='application/json'; opts.body=JSON.stringify(body); }
+    const r=await fetch(path, opts);
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+    return d;
+  };
+  window.GCSX.setScheme = setScheme;
+  window.GCSX.renderRWReview = renderRWReview;
+  window.GCSX.renderRWMatch = renderRWMatch;
+  window.GCSX.renderRwDup = renderRwDup;
+  window.GCSX.updateRwCatalogueStatus = updateRwCatalogueStatus;
   window.GCSX.resetPortal = resetPortal;
   window.GCSX.openClaim = openClaim;
   window.GCSX.analyzeDuplicates = analyzeDuplicates;
@@ -2051,7 +2388,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
           list.innerHTML=all.map(c=>{
             const tag=c.scheme==='railway'?'<span class="tag purple">Railway</span>':'<span class="tag gold">CGHS</span>';
             const bits=[c.patient_name,c.bill_number].filter(Boolean).join(' · ')||'(untitled draft)';
-            const openBtn = c.scheme==='cghs' ? ' <button class="btn small open-claim-btn" data-open-claim="'+esc(c.claim_id)+'">Open</button>' : '';
+            const openBtn = ' <button class="btn small open-claim-btn" data-open-claim="'+esc(c.claim_id)+'" data-scheme="'+esc(c.scheme||'cghs')+'">Open</button>';
             return '<div class="saved-row"><div><strong>'+esc(bits)+'</strong><small>'+esc(c.claim_id)+' · updated '+esc(c.updated_at||'—')+' · '+esc(c.status||'draft')+'</small></div><div>'+tag+openBtn+'</div></div>';
           }).join('');
         }

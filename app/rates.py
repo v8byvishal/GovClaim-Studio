@@ -201,6 +201,15 @@ def _norm(text: str) -> str:
 
 
 def _rates_of(record) -> dict:
+    # Phase 7: Railway records keep the user's original column headers
+    # (dict of {header: original text}); CGHS records keep the three
+    # printed columns. Both are returned verbatim — nothing is renamed
+    # or selected.
+    if isinstance(record, dict):
+        return dict(record.get("rates") or {})
+    rates = getattr(record, "rates", None)
+    if isinstance(rates, dict):
+        return dict(rates)
     return {
         "rate_non_nabh": record.rate_non_nabh_raw,
         "rate_nabh": record.rate_nabh_raw,
