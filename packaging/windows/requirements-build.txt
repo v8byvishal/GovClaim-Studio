@@ -1,8 +1,7 @@
-# GovClaim Studio — Windows build-only dependencies (Phase 10).
-# Runtime dependencies live in the repository-root requirements.txt and are
-# installed by passing BOTH files to pip (see build_windows.bat / CI):
-#   pip install -r requirements.txt -r packaging\windows\requirements-build.txt
-# Do not add a nested "-r requirements.txt" here: pip resolves nested -r
-# paths relative to THIS file's directory (packaging/windows/), which does
-# not contain requirements.txt — and pip >= 26.3.1 fails hard on it.
+# GovClaim Studio — Windows build + CI test tooling (Phase 10).
+# Runtime dependencies (requirements.txt) are installed separately by
+# build_windows.bat and by CI — do NOT add a nested `-r requirements.txt`
+# here: pip resolves nested -r relative to THIS file's directory and
+# would fail to find it.
 pyinstaller>=6.11,<7
+pytest>=8

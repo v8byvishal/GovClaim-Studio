@@ -48,7 +48,7 @@ os.environ.pop("RAILWAY_CATALOGUE_JSON", None)
 
 from app import crypto  # noqa: E402  (env set above on purpose)
 from app import storage  # noqa: E402
-from app.crypto import ClaimCipherError, get_key, key_file_path  # noqa: E402
+from app.crypto import get_key, key_file_path  # noqa: E402
 from app.models import (FinancialSummary, HospitalBillInfo,  # noqa: E402
                         PatientAdmissionDetails, new_claim)
 from app.storage import CLAIMS_DIR, ClaimStore  # noqa: E402
@@ -208,7 +208,9 @@ def test_wrong_key_rejected(monkeypatch):
     store.save(claim)
     other_key = bytes(range(32))              # a different 32-byte key
     monkeypatch.setattr(crypto, "get_key", lambda: other_key)
-    with pytest.raises(ClaimCipherError):
+    # crypto.ClaimCipherError (not a stale import): test_cghs... above
+    # reloads app.crypto, which rebinds the exception class
+    with pytest.raises(crypto.ClaimCipherError):
         store.load("cghs", claim.claim_id)
 
 
@@ -228,7 +230,7 @@ def test_tampered_record_rejected_then_restores():
     doc["ct"] = ct[:mid] + replacement + ct[mid + 1:]
     path.write_text(json.dumps(doc), encoding="utf-8")
 
-    with pytest.raises(ClaimCipherError):
+    with pytest.raises(crypto.ClaimCipherError):
         store.load("cghs", claim.claim_id)
 
     path.write_bytes(original)                # restore
