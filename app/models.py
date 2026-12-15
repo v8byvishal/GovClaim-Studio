@@ -357,6 +357,11 @@ class ClaimDocument:
     bill: HospitalBillInfo = field(default_factory=HospitalBillInfo)
     finance: FinancialSummary = field(default_factory=FinancialSummary)
     portal_paste: Optional[PortalClaimPaste] = None
+    # CGHS-first bill sheet: the editable rows persisted with the draft
+    # ("Load Into Bill" from the portal parse + manual rows). Plain dicts
+    # (code/qty/adj_factor/rate evidence/overrides/department); rates in
+    # them are evidence or explicit user edits — never server defaults.
+    bill_rows: list = field(default_factory=list)          # list[dict]
     line_items: list = field(default_factory=list)          # list[DepartmentLineItem]
     duplicate_decisions: list = field(default_factory=list) # list[DuplicateReviewDecision]
     reconciliation: Optional[ReconciliationResult] = None

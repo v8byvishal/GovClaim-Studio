@@ -178,6 +178,19 @@ def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
             raise ValueError("corrections must be a list")
         claim.corrections = [c for c in corrections if isinstance(c, dict)]
 
+    # CGHS-first bill sheet: the editable rows ("Load Into Bill" from the
+    # portal parse + manual rows) travel with the draft. Plain dicts,
+    # stored byte-faithful — rates inside are source evidence or explicit
+    # user edits; resolution against approved sources happens at compute
+    # time (/api/bill/compute), never silently at save time. Omitting the
+    # key on a save never wipes stored rows (Phase-7 omit rule).
+    bill_rows = payload.get("bill_rows")
+    if bill_rows is not None:
+        if not isinstance(bill_rows, list):
+            raise ValueError("bill_rows must be a list")
+        claim.bill_rows = [dict(r) for r in bill_rows
+                           if isinstance(r, dict)]
+
     # Phase 4: duplicate review decisions + merge audit travel with the
     # draft. Approved+active merges are re-validated against THIS
     # extraction (rules are deterministic) — a save that would violate an
@@ -418,6 +431,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/portal/parse":
             self._handle_portal_parse()
             return
+        if route == "/api/bill/compute":
+            self._handle_bill_compute()
+            return
         if route == "/api/duplicates/analyze":
             self._handle_duplicates_analyze()
             return
@@ -545,12 +561,14 @@ class Handler(BaseHTTPRequestHandler):
             _cat = (self.ctx.railway_catalogue if _scheme == "railway"
                     else self.ctx.cghs_catalogue)
             claim = build_claim(payload, catalogue=_cat)
-            # Phase 7: a save that OMITS these keys must not wipe decisions
-            # or mappings already recorded on the stored claim (the UI
-            # resends them when loaded; API clients may not). Same-scheme
-            # claims only — a claim id from another scheme never loads.
+            # Phase 7: a save that OMITS these keys must not wipe decisions,
+            # mappings or bill-sheet rows already recorded on the stored
+            # claim (the UI resends them when loaded; API clients may not).
+            # Same-scheme claims only — a claim id from another scheme
+            # never loads.
             if claim.claim_id and ("duplicate_decisions" not in payload
-                                   or "rate_mappings" not in payload):
+                                   or "rate_mappings" not in payload
+                                   or "bill_rows" not in payload):
                 try:
                     prior = self.ctx.store.load(claim.scheme, claim.claim_id)
                 except Exception:
@@ -560,6 +578,8 @@ class Handler(BaseHTTPRequestHandler):
                         claim.duplicate_decisions = prior.duplicate_decisions
                     if "rate_mappings" not in payload:
                         claim.rate_mappings = prior.rate_mappings
+                    if "bill_rows" not in payload:
+                        claim.bill_rows = prior.bill_rows
             path = self.ctx.store.save(claim)
             self._send_json({
                 "saved": True,
@@ -702,6 +722,55 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, 400)
         except Exception as exc:  # honest failure, never a fake success
             self._send_json({"error": f"parse failed: {exc}"}, 500)
+
+    def _handle_bill_compute(self) -> None:
+        """POST /api/bill/compute — the sheet's "Load Into Bill" engine.
+
+        Body: {"scheme": "cghs"|"railway", "rows": [ {code, qty,
+        adj_factor, rate, amount, rate_override} ... ]}.
+
+        Every row is resolved against APPROVED sources only (user row
+        rate → approved override → Local Rates → scheme catalogue with
+        the row's portal rate as the source rate); unknown codes return
+        OCR-variant candidates and nothing is ever invented. Money stays
+        Decimal end-to-end in app.billsheet.
+        """
+        from .billsheet import compute_rows
+
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                raise ValueError("missing body")
+            if length > 1_000_000:
+                self.rfile.read(length)
+                self._send_json({"error": "rows too large (1 MB max)"},
+                                413)
+                return
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("body must be a JSON object")
+            scheme = payload.get("scheme") or "cghs"
+            if scheme not in ("cghs", "railway"):
+                raise ValueError(f"unknown scheme: {scheme!r}")
+            rows = payload.get("rows")
+            if not isinstance(rows, list):
+                raise ValueError("missing 'rows' (list)")
+            if len(rows) > 5000:
+                raise ValueError("too many rows (5000 max)")
+            for r in rows:
+                if not isinstance(r, dict):
+                    raise ValueError("each row must be an object")
+            if scheme == "railway":
+                catalogue = self.ctx.railway_catalogue
+            else:
+                catalogue = self.ctx.cghs_catalogue
+            self._send_json(
+                compute_rows(rows, scheme=scheme, catalogue=catalogue),
+                200)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:  # honest failure, never a fake success
+            self._send_json({"error": f"compute failed: {exc}"}, 500)
 
     # ------------------------------------------------------------------
     # Phase 4 — duplicate candidates + reversible merge decisions

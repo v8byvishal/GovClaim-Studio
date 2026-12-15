@@ -19,7 +19,65 @@ __all__ = [
     "from_paise",
     "add_paise",
     "money_str",
+    "number_to_words",
 ]
+
+
+def number_to_words(value: Decimal | str) -> str:
+    """Spell a rupee amount in words — Indian numbering, two decimals.
+
+    Port of the HFOS ``numberToWords()`` (e.g. ``355`` → ``"Three
+    Hundred Fifty Five Rupees Only"``, ``1234.56`` → ``"One Thousand Two
+    Hundred Thirty Four Rupees and Fifty Six Paise Only"``). Pure
+    formatting of an already-computed Decimal — it never calculates or
+    alters a monetary value; the Decimal engine stays the only source of
+    arithmetic.
+    """
+    ones = ("", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
+            "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen",
+            "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen",
+            "Nineteen")
+    tens = ("", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty",
+            "Seventy", "Eighty", "Ninety")
+
+    def two(n: int) -> str:
+        if n < 20:
+            return ones[n]
+        t, o = divmod(n, 10)
+        return tens[t] + ((" " + ones[o]) if o else "")
+
+    def three(n: int) -> str:
+        if n < 100:
+            return two(n)
+        h, rest = divmod(n, 100)
+        return ones[h] + " Hundred" + ((" " + two(rest)) if rest else "")
+
+    def convert(n: int) -> str:
+        if n == 0:
+            return "Zero"
+        crore, rest = divmod(n, 10_000_000)
+        lakh, rest = divmod(rest, 100_000)
+        thousand, rest = divmod(rest, 1_000)
+        parts = []
+        if crore:
+            parts.append(convert(crore) + " Crore")
+        if lakh:
+            parts.append(two(lakh) + " Lakh")
+        if thousand:
+            parts.append(two(thousand) + " Thousand")
+        if rest:
+            parts.append(three(rest))
+        return " ".join(parts)
+
+    amount = value if isinstance(value, Decimal) else parse_money(str(value))
+    negative = amount < 0
+    abs_amount = quantize_paise(abs(amount))
+    rupees = int(abs_amount)                      # floor — always ≥ 0 here
+    paise = int((abs_amount - rupees) * 100)
+    words = ("Minus " if negative else "") + convert(rupees) + " Rupees"
+    if paise:
+        words += " and " + convert(paise) + " Paise"
+    return words + " Only"
 
 
 def parse_money(raw: str) -> Decimal:

@@ -54,6 +54,7 @@ _COL_DESC = re.compile(r"description|service name|procedure|item name", re.I)
 _COL_QTY = re.compile(r"qty|quantity", re.I)
 _COL_RATE = re.compile(r"rate|tariff", re.I)
 _COL_AMT = re.compile(r"amount|total", re.I)
+_COL_ADJ = re.compile(r"adj|adjust", re.I)
 
 _ROW_NOTE = ("heuristic candidate row — unvalidated (no real CGHS portal "
              "sample available); review before production use")
@@ -63,8 +64,23 @@ _ROW_NOTE = ("heuristic candidate row — unvalidated (no real CGHS portal "
 # Parsing
 # ---------------------------------------------------------------------------
 def _split_cells(line: str) -> list:
-    """Same split rule as the existing UI heuristic: tabs, else 2+ spaces."""
-    return line.split("\t") if "\t" in line else re.split(r"\s{2,}", line)
+    """HFOS ``splitLine``: tabs, else 2+ spaces, else pipes."""
+    if "\t" in line:
+        return line.split("\t")
+    if re.search(r"\s{2,}", line):
+        return re.split(r"\s{2,}", line)
+    if "|" in line:
+        return line.split("|")
+    return [line]
+
+
+# HFOS `looksLikeCode()` — gate for the positional (no-header) row shapes:
+# e.g. "SYN001", "SR-12", "12A"; never a bare number or an amount.
+_CODE_LIKE = re.compile(r"^[A-Za-z]{1,8}[\-\.]?\d{1,8}[A-Za-z0-9]*$")
+
+
+def looks_like_code(token) -> bool:
+    return bool(_CODE_LIKE.match(str(token or "").strip()))
 
 
 def _clean_money(text: str) -> Optional[Decimal]:
@@ -118,7 +134,8 @@ def parse_portal(raw: str) -> dict:
             header_pos = idx
             break
 
-    cols = {"code": -1, "description": -1, "qty": -1, "rate": -1, "amount": -1}
+    cols = {"code": -1, "description": -1, "qty": -1, "rate": -1,
+            "amount": -1, "adj": -1}
     start = 0
     if header_pos >= 0:
         h = [c.lower() for c in matrix[header_pos]]
@@ -128,6 +145,7 @@ def parse_portal(raw: str) -> dict:
         cols["qty"] = next((i for i, c in enumerate(h) if _COL_QTY.search(c)), -1)
         cols["rate"] = next((i for i, c in enumerate(h) if _COL_RATE.search(c)), -1)
         cols["amount"] = next((i for i, c in enumerate(h) if _COL_AMT.search(c)), -1)
+        cols["adj"] = next((i for i, c in enumerate(h) if _COL_ADJ.search(c)), -1)
         start = header_pos + 1
         lines[view[header_pos][0]]["status"] = "header"
 
@@ -140,6 +158,47 @@ def parse_portal(raw: str) -> dict:
 
         def get(idx, fallback=""):
             return cells[idx].strip() if 0 <= idx < len(cells) else fallback
+
+        # --- HFOS positional layouts (apply ONLY when no header was found) --
+        # >=9 cells → {code:1, cost:3, qty:5, adj:7, total:8};
+        # exactly 5 cells → {code:0, cost:1, qty:2, adj:3, total:4}.
+        # The code cell must look like a code (HFOS final gate); any other
+        # shape keeps the legacy headerless fallback below untouched.
+        if header_pos < 0:
+            shape = None
+            if len(cells) >= 9 and looks_like_code(cells[1]):
+                shape = (1, 3, 5, 7, 8, "9-column portal paste")
+            elif len(cells) == 5 and looks_like_code(cells[0]):
+                shape = (0, 1, 2, 3, 4, "5-column paste")
+            if shape:
+                ci, ri, qi, ai, ti, layout = shape
+                amount_raw = cells[ti].strip()
+                amount_dec = _clean_money(amount_raw)
+                if amount_dec is not None:
+                    orig_i = view[vi][0]
+                    ln = lines[orig_i]
+                    ln["status"] = "row"
+                    ln["row_index"] = len(rows)
+                    consumed_view_idx.add(vi)
+                    rows.append({
+                        "code": cells[ci].strip(),
+                        # The paste carries no particular for positional
+                        # layouts — it is resolved from the code at bill
+                        # time (HFOS masterRateOf), never invented here.
+                        "description": "",
+                        "qty": cells[qi].strip(),
+                        "rate": cells[ri].strip(),
+                        "adj_factor": cells[ai].strip(),
+                        "amount_raw": amount_raw,
+                        "amount": float(amount_dec),
+                        "line": ln["n"],
+                        "source_text": ln["text"],
+                        "confidence": "low",
+                        "review": True,
+                        "note": (f"positional layout ({layout}) — particular "
+                                 "resolved from the code at bill time"),
+                    })
+                    continue
 
         numeric = [c for c in cells
                    if _MONEY_CELL.match(c.replace("₹", "").replace(" ", ""))]
@@ -164,6 +223,7 @@ def parse_portal(raw: str) -> dict:
             "description": desc,
             "qty": get(cols["qty"], ""),
             "rate": get(cols["rate"], ""),
+            "adj_factor": get(cols["adj"], ""),
             "amount_raw": amount_raw,
             "amount": float(amount_dec),
             "line": ln["n"],

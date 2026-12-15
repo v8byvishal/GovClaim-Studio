@@ -45,6 +45,15 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
 @media(max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:relative;height:auto;padding:12px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 5px 12px}.side-label,.side-bottom{display:none}.nav{grid-template-columns:repeat(4,1fr)}.nav-btn{justify-content:center;padding:0 5px;font-size:9px;gap:5px}.nav-btn svg{width:14px}.topbar{height:54px;padding:0 15px}.content{padding:20px 14px 45px}.page-head{align-items:flex-start;flex-direction:column}.workflow{grid-template-columns:1fr 1fr}.patient-grid{grid-template-columns:1fr 1fr}.finance-grid{grid-template-columns:1fr 1fr}.rate-layout{grid-template-columns:1fr}.ward-selector{width:100%}.ward-option{flex:1;min-width:0}.reconcile{grid-template-columns:1fr 1fr}.settings-grid,.railway-content{grid-template-columns:1fr}.bottom-actions{position:static;align-items:flex-start;flex-direction:column}.bottom-actions .btn-row{width:100%}.bottom-actions .btn{flex:1}}
 @media(max-width:430px){.patient-grid{grid-template-columns:1fr 1fr}.workflow{gap:6px}.wf-step{padding:8px}.wf-step small{white-space:normal}.top-actions .backend-chip{font-size:0;padding:7px}.top-actions .backend-chip i{margin:0}.page-head h1{font-size:23px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.001ms!important;transition-duration:.001ms!important}}
+@media print{
+  .sidebar,.topbar,.bottom-actions,.head-actions,.portal-tools .btn-row,.card-head .btn-row,.backend-chip{display:none!important}
+  body{background:#fff}
+  .content{padding:0}
+  .page{display:none!important}
+  .page.active{display:block!important}
+  .card{break-inside:avoid;box-shadow:none;border-color:#999}
+  .table-wrap{overflow:visible!important}
+}
 </style>
 </head>
 <body>
@@ -118,7 +127,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <section class="card">
             <div class="card-head"><div><div class="eyebrow">Input 02</div><div class="card-title">CGHS portal data paste</div><div class="card-desc">Paste the main billing/enhancement data copied from the CGHS portal. This remains separate from hospital PDF extraction.</div></div><span class="tag purple">Portal input</span></div>
             <textarea class="portal-area" id="portalPaste" placeholder="Click here and paste the copied CGHS portal table…"></textarea>
-            <div class="portal-tools"><span class="helper">Original pasted content must be retained with the claim.</span><div class="btn-row"><button class="btn small" id="clearPaste">Clear</button><button class="btn primary small" id="parsePaste">Parse preview</button></div></div>
+            <div class="portal-tools"><span class="helper">Original pasted content must be retained with the claim.</span><div class="btn-row"><button class="btn small" id="clearPaste">Clear</button><button class="btn primary small" id="parsePaste">Parse preview</button><button class="btn small" id="loadIntoBill" title="Load the parsed portal rows into the bill entry sheet below (codes resolve against approved sources only)">Load Into Bill</button></div></div>
             <div id="portalFeedback" class="helper" style="margin-top:9px">No portal rows parsed yet.</div>
             <div id="portalPreview" style="margin-top:10px;display:none">
               <div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Portal row preview</strong><span class="tag" id="portalRowCount">0 rows</span></div>
@@ -150,6 +159,13 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
             <div class="ward-note" id="wardNote"><strong>Semi-Private:</strong> uploaded base procedure rate × 1.00. No adjustment to medicines or consumables.</div>
           </section>
         </div>
+
+        <section class="card" style="margin-top:14px" id="sheetCard">
+          <div class="card-head"><div><div class="eyebrow">Bill Workspace · bill entry sheet</div><div class="card-title">Bill entry sheet</div><div class="card-desc">Load the portal rows with <b>Load Into Bill</b> or add rows by hand. Every rate comes from an approved source only — your row rate, an approved override, Local Rates, or the source (portal) rate on the row. Unknown codes show candidates and are never invented.</div></div><div class="btn-row"><button class="btn small" id="addSheetRow" type="button">+ Add Row</button><button class="btn small" id="printSheetBtn" type="button">Print</button></div></div>
+          <div id="sheetValidation" class="helper" style="display:none;margin-top:8px"></div>
+          <div class="table-wrap" style="margin-top:10px"><table id="billSheet"><thead><tr><th>Code</th><th>Particular</th><th>Rate</th><th>Quantity</th><th>Amount</th><th>Department</th><th>Action</th></tr></thead><tbody id="sheetRows"><tr><td colspan="7" class="empty-cell">No rows yet — parse a portal paste and press <b>Load Into Bill</b>, or add a row.</td></tr></tbody></table></div>
+          <div style="display:flex;justify-content:flex-end;align-items:baseline;gap:14px;margin-top:11px;flex-wrap:wrap"><span class="eyebrow">Sheet total</span><strong id="sheetTotal" style="font-family:var(--mono);font-size:15px">₹ 0.00</strong><span class="helper" id="sheetTotalWords"></span></div>
+        </section>
 
         <section class="card" style="margin-top:14px">
           <div class="card-head"><div><div class="eyebrow">Hospital bill footer</div><div class="card-title">Financial summary & payment details</div><div class="card-desc">These fields are intended to be extracted from the bill summary/footer pages and carried into the final PDF without mixing different payable amounts.</div></div><span class="tag purple">Footer extraction</span></div>
@@ -272,7 +288,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <div class="review-bar"><div><strong>Backend integration pending</strong><span>PDF extraction, rate matching, reconciliation and final document rendering are the next implementation tasks.</span></div><span class="tag gold">UI starter</span></div>
         </section>
 
-        <div class="bottom-actions"><div><strong>CGHS claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="pdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="previewStdBill" title="Preview the standardized internal Government Bill (Sections A–E) from the saved claim">Preview Standard Bill</button><button class="btn" id="previewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="saveDraft">Save draft</button><button class="btn primary gold" id="generateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Draft PDF</button></div></div>
+        <div class="bottom-actions"><div><strong>CGHS claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="pdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="previewStdBill" title="Preview the standardized internal Government Bill (Sections A–E) from the saved claim">Preview Standard Bill</button><button class="btn" id="previewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="saveDraft">Save draft</button><button class="btn" id="printBill" title="Print the bill workspace (patient, portal rows, bill entry sheet)">Print</button><button class="btn primary gold" id="generateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Draft PDF</button></div></div>
       </section>
 
       <section class="page" id="page-railway">
@@ -1366,6 +1382,164 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       '<div class="rev-issue ok">No unresolved discrepancies detected in the current draft state.</div>';
   }
 
+  /* ---- Bill entry sheet — "Load Into Bill" + live compute -----------
+     Rows resolve against APPROVED sources only (POST api/bill/compute):
+     user row rate → approved override → Local Rates → catalogue with the
+     row's portal rate as the source rate. Unknown codes get candidates,
+     never an invented name or rate. All money math is server-side
+     Decimal; this sheet only renders what the engine returns. */
+  const sheetState = {rows: [], totals: null, counts: null, words: ''};
+  const SHEET_TAG = {'OK':'tag green','CODE NOT FOUND':'tag','RATE PENDING':'tag gold',
+    'INVALID QTY':'tag gold','INVALID RATE':'tag gold','AMOUNT MISMATCH':'tag purple'};
+  function sheetDefaults(r){
+    return Object.assign({code:'',qty:'1',adj_factor:'100%',rate:'',amount:'',
+      rate_override:'',department:'',particular:'',bill_qty:'',computed_amount:'',
+      rate_shown:'',rate_source:'',reference_rates:null,status:'',issues:[],
+      candidates:[],note:''}, r||{});
+  }
+  function sheetRowFromPortal(r){
+    return sheetDefaults({
+      code: r.code||'',
+      qty: (r.qty!=null && String(r.qty)!=='')?String(r.qty):'1',
+      adj_factor: r.adj_factor||'100%',
+      rate: (r.rate!=null?String(r.rate):''),
+      amount: (r.amount_raw!=null?String(r.amount_raw):(r.amount!=null?String(r.amount):'')),
+      particular: r.description||''
+    });
+  }
+  async function recomputeSheet(){
+    const rows = sheetState.rows.map(r=>({code:r.code, qty:r.qty,
+      adj_factor:r.adj_factor, rate:r.rate, amount:r.amount,
+      rate_override:r.rate_override}));
+    if(!rows.length){ sheetState.totals=null; sheetState.counts=null; sheetState.words=''; renderSheet(); return; }
+    try{
+      const res = await fetch('api/bill/compute',{method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({scheme:'cghs', rows})});
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok || data.error){ toast('Compute failed: '+(data.error||('HTTP '+res.status))); return; }
+      (data.rows||[]).forEach((cr,i)=>{
+        const r = sheetState.rows[i]; if(!r) return;
+        r.particular = cr.particular||r.particular||'';
+        r.bill_qty = cr.bill_qty||'';
+        r.computed_amount = cr.amount||'';
+        r.rate_shown = cr.rate||'';
+        r.rate_source = cr.rate_source||'';
+        r.reference_rates = cr.reference_rates||null;
+        r.status = cr.status||'';
+        r.issues = cr.issues||[];
+        r.candidates = cr.candidates||[];
+        r.note = cr.note||'';
+      });
+      sheetState.totals = data.totals||null;
+      sheetState.counts = data.counts||null;
+      sheetState.words = data.total_words||'';
+      renderSheet();
+    }catch(e){ toast('Compute failed: '+(e&&e.message||e)); }
+  }
+  async function loadIntoBill(){
+    const p = portalState.cghs.parsed;
+    const rows = (p && p.rows) || [];
+    if(!rows.length){ toast('Parse a portal paste first — no rows to load.'); return; }
+    sheetState.rows = rows.map(sheetRowFromPortal);
+    await recomputeSheet();
+    const card = $('sheetCard'); if(card && card.scrollIntoView) card.scrollIntoView({behavior:'smooth', block:'start'});
+    toast('Loaded '+rows.length+' portal row(s) into the bill sheet.');
+  }
+  function addSheetRow(){
+    sheetState.rows.push(sheetDefaults(null));
+    renderSheet();
+    const inputs = document.querySelectorAll('#sheetRows input[data-f="code"]');
+    const last = inputs[inputs.length-1]; if(last) last.focus();
+  }
+  function renderSheet(){
+    const tb = $('sheetRows'); if(!tb) return;
+    if(!sheetState.rows.length){
+      tb.innerHTML = '<tr><td colspan="7" class="empty-cell">No rows yet — parse a portal paste and press <b>Load Into Bill</b>, or add a row.</td></tr>';
+    } else {
+      tb.innerHTML = sheetState.rows.map((r,i)=>{
+        const tag = r.status ? '<div style="margin-top:4px"><span class="'+(SHEET_TAG[r.status]||'tag')+'">'+esc(r.status)+'</span></div>' : '';
+        const rateVal = (r.rate_override!=='' && r.rate_override!=null) ? r.rate_override : (r.rate_shown||r.rate||'');
+        const particular = r.particular ? esc(r.particular)
+          : '<span style="color:var(--amber)">'+(r.status==='CODE NOT FOUND'?'— not found —':'— pending —')+'</span>';
+        let cand = '';
+        if(r.candidates && r.candidates.length){
+          cand = '<div class="helper" style="margin-top:3px">Did you mean: '+r.candidates.map(c=>
+            '<button class="btn small sheet-cand" type="button" data-i="'+i+'" data-code="'+esc(c.code)+'">'+esc(c.code)+'</button>').join(' ')+'</div>';
+        }
+        let issues = '';
+        if(r.issues && r.issues.length){
+          issues = '<div class="helper" style="color:var(--amber);margin-top:3px">'+r.issues.map(esc).join(' · ')+'</div>';
+        }
+        const ref = r.reference_rates ? '<div class="helper mono" style="margin-top:2px">ref: '+esc(Object.keys(r.reference_rates).map(k=>k+'='+r.reference_rates[k]).join('  '))+'</div>' : '';
+        const src = r.rate_source ? '<div class="helper">'+esc(r.rate_source)+'</div>' : '';
+        const amt = r.computed_amount ? esc(r.computed_amount) : (r.amount ? esc(r.amount)+' <span class="helper">(portal)</span>' : '—');
+        return '<tr data-i="'+i+'">'+
+          '<td><input data-f="code" value="'+esc(r.code)+'" style="width:92px;font-family:var(--mono)" placeholder="CODE" spellcheck="false">'+tag+'</td>'+
+          '<td><div>'+particular+'</div>'+cand+issues+ref+'</td>'+
+          '<td><input data-f="rate" value="'+esc(rateVal)+'" style="width:84px;font-family:var(--mono)" placeholder="rate" spellcheck="false">'+src+'</td>'+
+          '<td><input data-f="qty" value="'+esc(r.qty)+'" style="width:58px;font-family:var(--mono)" placeholder="qty" spellcheck="false">'+(r.bill_qty?'<div class="helper">billed ×'+esc(r.bill_qty)+'</div>':'')+'</td>'+
+          '<td class="mono">'+amt+'</td>'+
+          '<td><input data-f="department" value="'+esc(r.department||'')+'" style="width:96px" placeholder="dept" spellcheck="false"></td>'+
+          '<td><button class="btn small sheet-del" type="button" data-i="'+i+'" title="Remove row">✕</button></td>'+
+        '</tr>';
+      }).join('');
+    }
+    const total = $('sheetTotal'); if(total) total.textContent = sheetState.totals ? '₹ '+sheetState.totals.amount : '₹ 0.00';
+    const words = $('sheetTotalWords'); if(words) words.textContent = sheetState.words||'';
+    const vs = $('sheetValidation');
+    if(vs){
+      const c = sheetState.counts;
+      const bad = c ? (c.code_not_found+c.rate_pending+c.invalid_qty+c.invalid_rate+c.amount_mismatch) : 0;
+      if(!sheetState.rows.length){ vs.style.display='none'; vs.textContent=''; }
+      else if(!bad){ vs.style.display='block'; vs.style.color='var(--green)';
+        vs.textContent='✓ All '+sheetState.rows.length+' row(s) resolved — no issues.'; }
+      else{
+        const parts=[];
+        if(c.code_not_found) parts.push(c.code_not_found+' code not found');
+        if(c.rate_pending) parts.push(c.rate_pending+' rate pending');
+        if(c.invalid_qty) parts.push(c.invalid_qty+' invalid qty');
+        if(c.invalid_rate) parts.push(c.invalid_rate+' invalid rate');
+        if(c.amount_mismatch) parts.push(c.amount_mismatch+' amount mismatch');
+        vs.style.display='block'; vs.style.color='var(--amber)';
+        vs.textContent='⚠ '+bad+' issue(s): '+parts.join(' · ');
+      }
+    }
+  }
+  /* Delegated sheet events: edits recompute; Enter moves code → qty. */
+  document.addEventListener('change', ev=>{
+    const t = ev.target; if(!t || !t.closest) return;
+    const tr = t.closest('#sheetRows tr[data-i]'); if(!tr) return;
+    const i = parseInt(tr.getAttribute('data-i'),10);
+    const r = sheetState.rows[i]; if(!r) return;
+    const f = t.getAttribute('data-f');
+    if(f==='code'){ r.code = String(t.value||'').trim(); r.rate_override=''; }
+    else if(f==='qty'){ r.qty = String(t.value||'').trim(); }
+    else if(f==='rate'){ r.rate_override = String(t.value||'').trim(); }
+    else if(f==='department'){ r.department = String(t.value||''); return; }
+    else return;
+    recomputeSheet();
+  });
+  document.addEventListener('keydown', ev=>{
+    if(ev.key!=='Enter') return;
+    const t = ev.target; if(!t || !t.closest) return;
+    const tr = t.closest('#sheetRows tr[data-i]'); if(!tr) return;
+    const f = t.getAttribute('data-f');
+    if(f==='code'){ ev.preventDefault(); const q = tr.querySelector('[data-f="qty"]'); if(q){ q.focus(); if(q.select) q.select(); } }
+    else if(f==='qty'){ ev.preventDefault(); recomputeSheet(); }
+  });
+  document.addEventListener('click', ev=>{
+    const t = ev.target; if(!t || !t.closest) return;
+    const del = t.closest('.sheet-del');
+    if(del){ const i = parseInt(del.getAttribute('data-i'),10); sheetState.rows.splice(i,1); recomputeSheet(); return; }
+    const cand = t.closest('.sheet-cand');
+    if(cand){ const i = parseInt(cand.getAttribute('data-i'),10); const r = sheetState.rows[i];
+      if(r){ r.code = String(cand.getAttribute('data-code')||'').trim(); recomputeSheet(); } return; }
+  });
+  const _libBtn = $('loadIntoBill'); if(_libBtn) _libBtn.addEventListener('click', loadIntoBill);
+  const _addBtn = $('addSheetRow'); if(_addBtn) _addBtn.addEventListener('click', addSheetRow);
+  ['printBill','printSheetBtn'].forEach(id=>{ const b = $(id); if(b) b.addEventListener('click', ()=>window.print()); });
+
   async function openClaim(claimId){
     if(scheme==='railway'){
       /* Phase 7 — Railway drafts open into the Railway workspace only:
@@ -1470,6 +1644,13 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       xwState.imports = c.crosswalk_imports||[];
       xwState.selectedKey = null;
       xwState.selectedCode = null;
+      // 8) bill sheet rows restored with the draft, then re-resolved
+      //    live against the current approved sources (never trusted
+      //    from storage — rates are re-derived, evidence kept)
+      if(window.GCSX && window.GCSX.setSheetRows){
+        window.GCSX.setSheetRows(c.bill_rows||[]);
+        if((c.bill_rows||[]).length && window.GCSX.recomputeSheet) window.GCSX.recomputeSheet();
+      }
       renderPortalCGHS();
       renderDraftReview();
       renderDuplicates();
@@ -2215,6 +2396,21 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
      Exposed as GCSX.saveDraft; a tiny script after the Phase 1 block swaps
      it in (window.GCS is created by that later script). */
   window.GCSX = {};
+  /* Bill sheet API for save (collect) + open (restore). getSheetRows
+     returns only the INPUT fields — computed values are re-derived by
+     recomputeSheet on restore, never trusted from storage. */
+  window.GCSX.getSheetRows = function(){
+    return sheetState.rows.map(r=>({code:r.code||'', qty:r.qty||'',
+      adj_factor:r.adj_factor||'', rate:r.rate||'', amount:r.amount||'',
+      rate_override:r.rate_override||'', department:r.department||'',
+      particular:r.particular||''}));
+  };
+  window.GCSX.setSheetRows = function(rows){
+    sheetState.rows = (Array.isArray(rows)?rows:[]).map(r=>sheetDefaults(r));
+    renderSheet();
+  };
+  window.GCSX.recomputeSheet = recomputeSheet;
+  window.GCSX.loadIntoBill = loadIntoBill;
   window.GCSX.saveDraft = async function(scheme){
     try{
       const g = id => $(scheme==='cghs'?id:'rw'+id[0].toUpperCase()+id.slice(1));
@@ -2253,6 +2449,9 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
           : (scheme==='railway' && rwState.mappings.length) ? rwState.mappings : undefined,
         /* Phase 6: crosswalk import audit log (batch provenance) */
         crosswalk_imports: (scheme==='cghs' && xwState.imports.length) ? xwState.imports : undefined,
+        /* Bill entry sheet rows travel with the CGHS draft (Railway has
+           no sheet — the key is omitted there, never sent empty). */
+        bill_rows: (scheme==='cghs' && window.GCSX.getSheetRows) ? window.GCSX.getSheetRows() : undefined,
         /* Phase 9.5 Section D: Railway workflow records travel with the
            Railway draft (server rejects them on a CGHS claim). */
         railway_manual_items: scheme==='railway' ? rwState.manualItems : undefined,
@@ -2517,7 +2716,11 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     const patient=pick(m.patient), bill=pick(m.bill), finance=pick(m.finance);
     /* Phase 9: claim names never expose patient identifiers. */
     const title=scheme==='cghs'?'CGHS draft':'Railway draft';
-    return {scheme, title, ward_category:ward, patient, bill, finance, portal_raw:val(m.portal)};
+    const out={scheme, title, ward_category:ward, patient, bill, finance, portal_raw:val(m.portal)};
+    /* Bill sheet rows travel with the CGHS draft (Railway has no sheet
+       yet — the key is simply omitted there, never sent empty). */
+    if(scheme==='cghs' && window.GCSX && window.GCSX.getSheetRows) out.bill_rows=window.GCSX.getSheetRows();
+    return out;
   }
   async function saveDraft(scheme){
     try{
