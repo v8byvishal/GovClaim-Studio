@@ -45,6 +45,14 @@ def profiles_file() -> str:
     env = os.environ.get("GOVCLAIM_HOSPITAL_PROFILES_PATH")
     if env:
         return env
+    try:
+        from ..paths import is_frozen, user_data_dir
+        if is_frozen():
+            # Phase 10: writable state never lands inside the package —
+            # it goes to %LOCALAPPDATA%\GovClaimStudio like claims/keys.
+            return str(user_data_dir() / "hospital_profiles.json")
+    except Exception:      # pragma: no cover - defensive
+        pass
     return os.path.join("data", "hospital_profiles.json")
 
 

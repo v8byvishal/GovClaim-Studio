@@ -14,6 +14,26 @@ needs to run on a Windows PC:
 - **No administrator (admin) rights are required.**
 - Nothing is installed system-wide. Everything runs from this folder.
 
+What it does (all offline, on this computer only):
+
+- Reads patient and bill details from uploaded hospital-bill PDFs
+  (11 key facts, with evidence you can review).
+- Prepares CGHS and Railway **draft** claim documents (clearly marked
+  as drafts for human verification).
+- Records corrections with a reason and keeps every original value.
+- Produces the **Standard Government Bill** (a uniform internal bill
+  with Sections A–E) as PDF for review.
+
+What it does (all offline, on this computer only):
+
+- Reads patient and bill details from uploaded hospital-bill PDFs
+  (11 key facts, with evidence you can review).
+- Prepares CGHS and Railway **draft** claim documents (clearly marked
+  as drafts for human verification).
+- Records corrections with a reason and keeps every original value.
+- Produces the **Standard Government Bill** (a uniform internal bill
+  with Sections A–E) as PDF for review.
+
 ## 2. Requirements
 
 - Windows 10 or 11, 64-bit (any modern hospital desktop or laptop).

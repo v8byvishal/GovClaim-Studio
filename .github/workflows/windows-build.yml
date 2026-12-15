@@ -6,8 +6,9 @@
 #      private bill PDFs are absent — never counted as a pass)
 #   2. mandatory DPAPI verification on real Windows
 #   3. PyInstaller onedir build + package assembly + zip/SHA-256
-#   4. packaged-EXE end-to-end (the 13 checks) — started via the shipped
-#      START bat, stopped via the shipped STOP bat
+#   4. packaged-EXE end-to-end (the 17 checks: 13 original + 4 covering
+#      Phase 9.5/9.6) — started via the shipped START bat, stopped via
+#      the shipped STOP bat
 #
 # Trigger: manually (workflow_dispatch). Optional input create_release
 # attaches the zip to a GitHub Release after a fully green run.
@@ -61,7 +62,7 @@ jobs:
           set "PYTHON=%CD%\.venv\Scripts\python.exe"
           packaging\windows\build_windows.bat
 
-      - name: Packaged-EXE end-to-end (13 checks)
+      - name: Packaged-EXE end-to-end (17 checks)
         run: .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_exe_e2e.py -v --tb=short -s
 
       - name: Record build facts + checksums in the job summary

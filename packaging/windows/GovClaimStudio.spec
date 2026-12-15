@@ -60,6 +60,16 @@ hiddenimports += [
     "app", "app.server", "app.storage", "app.crypto", "app.models",
     "app.catalogue", "app.money", "app.paths", "app.pdfgen", "app.portal",
     "app.rates", "app.railway_rates", "app.duplicates",
+    # Phase 6/9.5 modules (crosswalk logic lives in app.server/app.rates)
+    "app.admin", "app.settings", "app.local_rates",
+    "app.overrides", "app.railway_workflow",
+    # Phase 9.6 modules
+    "app.standard_bill",
+    "app.extraction", "app.extraction.config", "app.extraction.schema",
+    "app.extraction.format_detect", "app.extraction.profiles",
+    "app.extraction.ocr", "app.extraction.header", "app.extraction.layout",
+    "app.extraction.departments", "app.extraction.finance",
+    "app.extraction.reconcile", "app.extraction.models",
 ]
 
 a = Analysis(

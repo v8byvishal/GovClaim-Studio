@@ -308,6 +308,14 @@ def config_file() -> str:
     env = os.environ.get("GOVCLAIM_EXTRACTION_CONFIG_PATH")
     if env:
         return env
+    try:
+        from ..paths import is_frozen, user_data_dir
+        if is_frozen():
+            # Phase 10: the frozen app resolves its optional config from
+            # %LOCALAPPDATA%\GovClaimStudio (never inside the package).
+            return str(user_data_dir() / "extraction_config.json")
+    except Exception:      # pragma: no cover - defensive
+        pass
     return os.path.join("data", "extraction_config.json")
 
 

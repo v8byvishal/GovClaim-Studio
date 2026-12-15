@@ -85,6 +85,8 @@ installed and collected as a normal package.
 | Railway catalogue | `<repo>/data/catalogue/railway_rates.json` | `%LOCALAPPDATA%\GovClaimStudio\catalogue\railway_rates.json` |
 | DPAPI key | `%LOCALAPPDATA%\GovClaimStudio\claim_key.bin` (was `%APPDATA%`) | same (Phase 10 location) |
 | PID file | n/a | `%LOCALAPPDATA%\GovClaimStudio\govclaim.pid` |
+| Hospital-format profiles (Phase 9.6) | `<repo>/data/hospital_profiles.json` | `%LOCALAPPDATA%\GovClaimStudio\hospital_profiles.json` |
+| Extraction config (Phase 9.6, optional) | `<repo>/data/extraction_config.json` | `%LOCALAPPDATA%\GovClaimStudio\extraction_config.json` |
 | Browser open / PID write | n/a | only when `sys.frozen`; disabled by `GOVCLAIM_NO_BROWSER=1` |
 
 All redirection is in `app/paths.py`; development behaviour and the test
@@ -114,13 +116,18 @@ suite remain byte-identical to Phase 9.
    `%LOCALAPPDATA%`, no plaintext key beside claims.
 3. **Build:** PyInstaller onedir → assemble → zip + SHA-256 + size.
 4. **EXE end-to-end** (`packaging/windows/tests/test_exe_e2e.py`) — the
-   13 checks: process start; localhost-only bind (`127.0.0.1:8765`
+   17 checks: process start; localhost-only bind (`127.0.0.1:8765`
    LISTENING, never `0.0.0.0`); browser-open message; `/` and `/cghs`
    render; `/railway` renders; synthetic CGHS upload + extract; scheme A
    save → restart → reopen; scheme B save → restart → reopen; encrypted
    file on disk + DPAPI key outside the claims dir; draft PDF has banner
    + annexures; STOP bat shuts down safely; claims survive restart; no
-   forbidden content in the package.
+   forbidden content in the package; **Phase 9.5/9.6 surfaces on the
+   bundle** (admin status with no default PIN, letterhead settings,
+   rate overrides, local rates, Railway custom codes); **Standard
+   Government Bill JSON + PDF**; **patient correction + undo with the
+   extraction snapshot intact**; **format profile propose → approve →
+   list with the store under `%LOCALAPPDATA%`**.
 
 Results of these runs are recorded in `PHASE_10_REPORT.md`. Windows-native
 results are always separated from Linux-only results.

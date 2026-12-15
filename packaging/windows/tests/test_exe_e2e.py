@@ -1,11 +1,11 @@
-"""Windows EXE end-to-end verification (Phase 10) — 13 checks.
+"""Windows EXE end-to-end verification (Phase 10) — 17 checks.
 
 Runs ONLY on actual Windows, against the REAL packaged portable
 application (``dist/GovClaim-Studio-Windows-Portable``), started exactly
 the way a hospital user starts it: double-click START bat → exe →
 browser URL; stopped with the STOP bat. Synthetic data only.
 
-Checks:
+Checks 1–13 (original Phase 10):
  1. packaged app starts (START bat, console messages)
  2. binds localhost only (127.0.0.1:8765 LISTENING, never 0.0.0.0)
  3. browser URL message shown (auto-open attempted; GUI open itself is
@@ -21,6 +21,16 @@ Checks:
 11. draft PDF: banner + department annexures present
 12. tampered record rejected (HTTP 500) then restored → readable again
 13. STOP bat shuts down safely; claims survive at rest (no data loss)
+
+Checks 14–17 (Phase 9.5/9.6 functionality inside the packaged EXE):
+14. admin status (no default PIN), letterhead settings, rate overrides,
+    local rates, Railway custom codes — all served by the bundle
+15. Standard Government Bill JSON + PDF (Sections A–E, official_format
+    False, PDF renders)
+16. patient correction (reason required) + undo; extraction snapshot
+    never overwritten
+17. hospital-format profile propose → approve → list; store lands under
+    %LOCALAPPDATA% and never inside the package
 
 The release ZIP itself is validated here too (layout + forbidden files).
 """
@@ -405,6 +415,80 @@ def test_portable_exe_end_to_end():
         assert status == 200, again
         assert again["patient"]["patient_name"] == "SYNTHETIC EXE CGHS"
 
+        # ---- 14. Phase 9.5 surfaces served by the bundle ----------------
+        status, admin = _http("GET", "/api/admin/status")
+        assert status == 200, admin
+        assert admin.get("default_pin") is None, admin   # no default PIN
+        status, settings = _http("GET", "/api/settings")
+        assert status == 200, settings
+        lh = settings.get("letterhead") or {}
+        assert lh.get("top") == 14 and lh.get("bottom") == 18, lh
+        status, ovr = _http("GET", "/api/rate-overrides?scheme=cghs")
+        assert status == 200 and "overrides" in ovr, ovr
+        status, lr = _http("GET", "/api/local-rates?scheme=cghs")
+        assert status == 200 and "entries" in lr, lr
+        status, cc = _http("GET", "/api/railway/custom-codes")
+        assert status == 200 and "codes" in cc, cc
+
+        # ---- 15. Standard Government Bill on the packaged EXE -----------
+        status, sb = _http("GET",
+                           f"/api/claims/railway/{cid_b}/standard-bill")
+        assert status == 200, sb
+        sb_bill = sb.get("bill") or {}
+        assert sb_bill.get("official_format") is False, sb_bill.get(
+            "official_format")
+        assert len(sb_bill.get("section_a") or []) == 11,             len(sb_bill.get("section_a") or [])
+        status, sbpdf = _http("GET",
+                              f"/api/claims/railway/{cid_b}/pdf/standard")
+        assert status == 200, sbpdf
+        sb_raw = base64.b64decode(sbpdf["pdf_base64"])
+        assert sb_raw.startswith(b"%PDF"), sb_raw[:16]
+        assert sbpdf.get("pages", 0) >= 1, sbpdf.get("pages")
+
+        # ---- 16. patient correction + undo (snapshot preserved) ----------
+        status, corr = _http(
+            "POST", f"/api/claims/railway/{cid_b}/corrections/patient",
+            {"field": "patient_name", "value": "CORRECTED EXE PATIENT",
+             "reason": "Phase 10 e2e correction check", "user": "e2e"})
+        assert status == 201, corr
+        status, claim_c = _http("GET", f"/api/claims/railway/{cid_b}")
+        assert status == 200, claim_c
+        snap = (claim_c.get("extraction") or {}).get("primary") or {}
+        assert snap.get("patient_name", {}).get("value") == PATIENT_NAME, \
+            snap.get("patient_name")
+        status, undone = _http(
+            "POST", f"/api/claims/railway/{cid_b}/corrections/undo",
+            {"field": "patient_name"})
+        assert status == 200, undone
+        status, claim_d = _http("GET", f"/api/claims/railway/{cid_b}")
+        kept = [c for c in claim_d.get("corrections") or []
+                if c.get("field") == "patient_name"]
+        assert kept and kept[0].get("reversed") is True, kept
+
+        # ---- 17. format profiles: propose → approve → list --------------
+        status, prop = _http(
+            "POST", "/api/formats/profiles/propose",
+            {"hospital": "SYNTHETIC E2E HOSPITAL",
+             "signature": "e2e0e2e0e2e0e2e0",
+             "column_maps": {"service_name": "Item"},
+             "notes": "Phase 10 e2e"})
+        assert status == 201, prop
+        prof_id = prop["profile"]["id"]
+        assert prop["profile"]["status"] == "pending"
+        status, appr = _http("POST", "/api/formats/profiles/approve",
+                             {"id": prof_id, "user": "e2e"})
+        assert status == 200 and appr["profile"]["status"] == "approved", \
+            appr
+        status, listing = _http("GET", "/api/formats/profiles")
+        assert status == 200, listing
+        assert any(r.get("id") == prof_id and r.get("status") == "approved"
+                   for r in listing.get("profiles", [])), listing
+        # profile store is writable user data: LOCALAPPDATA, not the package
+        assert (USER_DIR / "hospital_profiles.json").is_file(), \
+            list(USER_DIR.glob("*"))
+        assert not (EXE_PKG / "data" / "hospital_profiles.json").exists()
+        assert not (STAGE / "data" / "hospital_profiles.json").exists()
+
         # ---- 13. safe shutdown, no data loss at rest ---------------------
         out = _stop_via_bat()
         assert "stopped" in out.lower() or "not appear" in out.lower(), out
@@ -420,6 +504,6 @@ def test_portable_exe_end_to_end():
         pid_file = USER_DIR / "govclaim.pid"
         assert not pid_file.exists(), "PID file left behind after STOP"
 
-        print("[E2E] all 13 Windows checks passed against the packaged EXE")
+        print("[E2E] all 17 Windows checks passed against the packaged EXE")
     finally:
         _cleanup()
