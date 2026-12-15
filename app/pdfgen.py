@@ -342,14 +342,25 @@ def _s(v) -> str:
 
 class _Doc(FPDF):
     def __init__(self, claim: dict, mode: str, generated_at: str,
-                 total_pages: Optional[int]):
+                 total_pages: Optional[int],
+                 margins: Optional[dict] = None):
         super().__init__(format="A4", unit="mm")
         self.claim = claim
         self.mode = mode
         self.generated_at = generated_at
         self.total_pages = total_pages
-        self.set_margins(14, 14, 14)
-        self.set_auto_page_break(True, margin=18)
+        # Phase 9.5 letterhead settings: the TOP margin is the reserved
+        # letterhead area — it stays blank on EVERY page (fpdf resets the
+        # cursor to the top margin on add_page). Defaults reproduce the
+        # Phase 1–9 layout exactly (14/18/14/14).
+        from .settings import DEFAULT_LETTERHEAD
+        cfg = dict(DEFAULT_LETTERHEAD)
+        if margins:
+            cfg.update({k: v for k, v in margins.items()
+                        if k in DEFAULT_LETTERHEAD})
+        self.page_margins = cfg
+        self.set_margins(cfg["left"], cfg["top"], cfg["right"])
+        self.set_auto_page_break(True, margin=cfg["bottom"])
         for style, fname in (("", "DejaVuSans.ttf"),
                              ("B", "DejaVuSans-Bold.ttf")):
             self.add_font(FONT, style, f"{FONT_DIR}/{fname}")
@@ -358,12 +369,23 @@ class _Doc(FPDF):
 
     # -- page furniture ----------------------------------------------------
     def footer(self):
-        self.set_y(-14)
+        # The footer lives INSIDE the bottom margin, never above the
+        # printable area, and spans exactly the printable width.
+        bottom = float(self.page_margins.get("bottom", 18))
+        footer_off = min(14.0, max(8.0, bottom - 4.0))
+        self.set_y(-footer_off)
         self.set_draw_color(180, 180, 190)
-        self.line(14, self.get_y(), 196, self.get_y())
+        left = float(self.page_margins.get("left", 14))
+        right = float(self.page_margins.get("right", 14))
+        self.line(left, self.get_y(), 210 - right, self.get_y())
         self.ln(1.5)
-        banner = BANNERS.get(self.claim.get("scheme") or "cghs",
-                             BANNERS["cghs"])
+        if self.mode == "final_railway":
+            banner = "FINAL \u2014 INTERNAL RAILWAY CONSOLIDATED BILL"
+        elif self.mode == "test_print":
+            banner = "LETTERHEAD TEST PRINT \u2014 NOT A CLAIM DOCUMENT"
+        else:
+            banner = BANNERS.get(self.claim.get("scheme") or "cghs",
+                                 BANNERS["cghs"])
         self.set_font(FONT, "B", 6.6)
         self.set_text_color(160, 60, 40)
         self.cell(95, 4, banner, align="L")
@@ -393,8 +415,13 @@ class _Doc(FPDF):
         self.set_fill_color(255, 255, 255)
         self.ln(2)
 
+    def _content_bottom(self) -> float:
+        """Bottom of the printable area (page height minus the
+        configured bottom margin)."""
+        return 297.0 - float(self.page_margins.get("bottom", 18))
+
     def section(self, text: str):
-        if self.get_y() > 245:
+        if self.get_y() > self._content_bottom() - 34:
             self.add_page()
         self.set_fill_color(44, 52, 74)
         self.set_text_color(255, 255, 255)
@@ -406,7 +433,7 @@ class _Doc(FPDF):
         self.ln(1.5)
 
     def sub(self, text: str):
-        if self.get_y() > 258:
+        if self.get_y() > self._content_bottom() - 21:
             self.add_page()
         self.set_font(FONT, "B", 8.2)
         self.set_text_color(60, 66, 90)
@@ -414,7 +441,7 @@ class _Doc(FPDF):
         self.set_text_color(0, 0, 0)
 
     def note(self, text: str, mono: bool = False, size: float = 7.4):
-        if self.get_y() > 266:
+        if self.get_y() > self._content_bottom() - 13:
             self.add_page()
         self.set_font("DJVM" if mono else FONT, "", size)
         self.set_text_color(80, 80, 90)
@@ -507,7 +534,11 @@ def _title_block(pdf: _Doc, claim: dict, mode: str):
 def _patient_bill_sections(pdf: _Doc, claim: dict):
     pdf.section("1. Patient & admission details (hospital bill source)")
     patient = claim.get("patient") or {}
+    if not isinstance(patient, dict):
+        patient = {}
     ev = patient.get("evidence") or {}
+    if not isinstance(ev, dict):        # legacy str-coerced evidence
+        ev = {}
     pairs = []
     for key, label in PATIENT_LABELS:
         val = patient.get(key)
@@ -521,7 +552,11 @@ def _patient_bill_sections(pdf: _Doc, claim: dict):
 
     pdf.section("2. Hospital bill information (source)")
     bill = claim.get("bill") or {}
+    if not isinstance(bill, dict):
+        bill = {}
     bev = bill.get("evidence") or {}
+    if not isinstance(bev, dict):       # legacy str-coerced evidence
+        bev = {}
     pairs = []
     for key, label in BILL_LABELS:
         val = bill.get(key)
@@ -1074,8 +1109,9 @@ def _annexures(pdf: _Doc, claim: dict, ext: dict, prepared: dict):
 
 # -- top-level --------------------------------------------------------------
 def _render(claim: dict, prepared: dict, mode: str, generated_at: str,
-            total_pages: Optional[int]) -> _Doc:
-    pdf = _Doc(claim, mode, generated_at, total_pages)
+            total_pages: Optional[int],
+            margins: Optional[dict] = None) -> _Doc:
+    pdf = _Doc(claim, mode, generated_at, total_pages, margins=margins)
     pdf.add_page()
     ext = claim.get("extraction") or {}
     _title_block(pdf, claim, mode)
@@ -1094,18 +1130,237 @@ def _render(claim: dict, prepared: dict, mode: str, generated_at: str,
 
 def build_claim_pdf(claim: dict, prepared: dict, *,
                     mode: str = "preview",
-                    generated_at: Optional[str] = None
+                    generated_at: Optional[str] = None,
+                    margins: Optional[dict] = None
                     ) -> tuple[bytes, int]:
     """Render the A4 draft PDF. Two passes so every footer can print
-    'Page X of Y' with the true total."""
+    'Page X of Y' with the true total. ``margins`` carries the saved
+    Letterhead & Print settings (Phase 9.5) — the top margin is blank
+    on every page."""
     if generated_at is None:
         generated_at = datetime.now(timezone.utc).strftime(
             "%Y-%m-%d %H:%M UTC")
     # validation is computed once and reused by both passes (warnings are
     # shown on previews too; blocking reasons apply to finalize)
     prepared.setdefault("validation", validate_finalize(claim, prepared))
-    first = _render(claim, prepared, mode, generated_at, None)
+    first = _render(claim, prepared, mode, generated_at, None,
+                    margins=margins)
     total = first.page
-    second = _render(claim, prepared, mode, generated_at, total)
+    second = _render(claim, prepared, mode, generated_at, total,
+                     margins=margins)
     data = second.output()  # bytearray -> bytes-like
     return bytes(data), total
+
+
+# ---------------------------------------------------------------------------
+# Phase 9.5 — internal final Railway consolidated bill + letterhead test page
+# ---------------------------------------------------------------------------
+FINAL_RAILWAY_LABEL = "FINAL \u2014 INTERNAL RAILWAY CONSOLIDATED BILL"
+FINAL_RAILWAY_DISCLAIMER = (
+    "Internal consolidation built from the hospital PDF source "
+    "(extraction + approved corrections + approved merges + approved "
+    "custom/local codes). NOT an official Railway submission format.")
+
+
+def _render_final_railway(claim: dict, consolidated: dict,
+                          validation: dict, generated_at: str,
+                          total_pages: Optional[int],
+                          margins: Optional[dict]) -> _Doc:
+    pdf = _Doc(claim, "final_railway", generated_at, total_pages,
+               margins=margins)
+    pdf.add_page()
+    pdf.h1(FINAL_RAILWAY_LABEL)
+    pdf.set_font(FONT, "", 8)
+    pdf.set_text_color(90, 90, 100)
+    pdf.cell(0, 4, f"Generated {generated_at} \u00b7 GovClaim Studio \u00b7 "
+                   "internal document \u2014 no portal paste is used",
+             new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(1)
+    pdf.banner_box(FINAL_RAILWAY_LABEL + "  \u00b7  " +
+                   FINAL_RAILWAY_DISCLAIMER)
+    meta = [
+        ("Claim ID", claim.get("claim_id")),
+        ("Scheme", "RAILWAY"),
+        ("Claim status", claim.get("status")),
+        ("Hospital PDF file",
+         ((claim.get("extraction") or {}).get("source") or {})
+         .get("filename") or "\u2014"),
+        ("Consolidated at", consolidated.get("generated_at")),
+        ("Document mode", "Internal consolidated bill"),
+    ]
+    pdf.kv_grid(meta, cols=2)
+    pdf.ln(2)
+
+    _patient_bill_sections(pdf, claim)
+
+    # --- dept-wise consolidated items -----------------------------------
+    for dept in consolidated.get("departments") or []:
+        pdf.section(f"Annexure \u2014 {dept.get('department')}")
+        for grp in dept.get("payer_groups") or []:
+            pdf.sub(f"{grp.get('payer_group') or 'payer'} \u2014 "
+                    f"{len(grp.get('rows') or [])} consolidated row(s)")
+            rows = grp.get("rows") or []
+            if not rows:
+                continue
+            with pdf.table(col_widths=[12, 24, 66, 14, 14, 30, 34],
+                           text_align=("CENTER", "LEFT", "LEFT", "RIGHT",
+                                       "LEFT", "RIGHT", "RIGHT"),
+                           padding=(1.0, 1.4, 1.0, 1.4)) as t:
+                head = t.row()
+                for h in ("SL", "Code", "Description", "Qty", "Unit",
+                          "Rate", "Amount"):
+                    head.cell(h)
+                for i, r in enumerate(rows, start=1):
+                    row = t.row()
+                    if r.get("kind") == "merged":
+                        sl = f"M{i}"
+                        code = "\u2014"
+                        desc = (str(r.get("item_name") or "")
+                                + f" \u00b7 consolidated {r.get('row_count')} "
+                                  "source rows")
+                        srcs = ", ".join(
+                            str(x.get("sl_no") or "?")
+                            for x in (r.get("source_rows") or []))
+                        desc += f" (source rows {srcs})"
+                    elif r.get("kind") == "manual":
+                        sl = f"A{i}"
+                        code = str(r.get("service_code") or "")
+                        desc = (str(r.get("item_name") or "")
+                                + " \u00b7 manual code (approved)")
+                    else:
+                        sl = str(r.get("sl_no") or i)
+                        code = str(r.get("service_code") or "")
+                        desc = str(r.get("item_name") or "")
+                        if r.get("corrected_fields"):
+                            desc += " \u00b7 corrected (original retained)"
+                        page = r.get("source_page")
+                        if page:
+                            desc += f" \u00b7 source p.{page}"
+                    row.cell(sl)
+                    row.cell(code)
+                    row.cell(desc)
+                    row.cell(_s(r.get("qty")))
+                    row.cell(_s(r.get("unit")))
+                    row.cell(_s(r.get("rate")))
+                    row.cell(_s(r.get("amount")))
+            pdf.ln(1.5)
+
+    # --- financial summary ----------------------------------------------
+    totals = consolidated.get("totals") or {}
+    pdf.section("Financial summary (consolidated)")
+    pdf.kv_grid([
+        ("Source total (hospital PDF)", totals.get("source_total")),
+        ("Voided rows total", totals.get("voided_total")),
+        ("Corrected source total", totals.get("corrected_source_total")),
+        ("Consolidated lines", totals.get("lines_total")),
+        ("Approved merges", totals.get("merged_total")),
+        ("Approved manual items", totals.get("manual_total")),
+        ("CONSOLIDATED TOTAL", totals.get("consolidated_total")),
+        ("Document", FINAL_RAILWAY_LABEL),
+    ], cols=2)
+    pdf.ln(2)
+
+    # --- reconciliation warnings ----------------------------------------
+    pdf.section("Reconciliation warnings")
+    warns = consolidated.get("warnings") or []
+    if warns:
+        for w in warns:
+            pdf.note(f"\u25a0 {w.get('code')}: {w.get('message')}")
+    else:
+        pdf.note("No reconciliation warnings.")
+
+    # --- adjustment history ---------------------------------------------
+    pdf.section("Adjustment history (originals preserved)")
+    history = consolidated.get("adjustment_history") or []
+    if not history:
+        pdf.note("No corrections, voids, merges or manual items recorded.")
+    for h in history:
+        kind = h.get("type")
+        if kind == "merge":
+            pdf.note(
+                f"\u25b8 merge {h.get('candidate_id')} \u00b7 "
+                f"dept {h.get('department')} \u00b7 qty "
+                f"{h.get('qty_total')} \u00b7 amount "
+                f"{h.get('amount_total')} \u00b7 original rates retained "
+                "per source row")
+        elif kind == "correction":
+            parts = []
+            for field, ch in (h.get("changes") or {}).items():
+                parts.append(f"{field}: {ch.get('original')!r} \u2192 "
+                             f"{ch.get('new')!r}")
+            pdf.note(f"\u25b8 correction row sl={h.get('sl_no')} \u00b7 "
+                     + "; ".join(parts)
+                     + f" \u00b7 reason: {h.get('reason')}"
+                     if h.get("reason") else
+                     "\u25b8 correction " + "; ".join(parts))
+        elif kind == "void":
+            pdf.note(f"\u25b8 void sl={h.get('sl_no')} "
+                     f"{h.get('item_name')} \u00b7 amount "
+                     f"{h.get('original_amount')} \u00b7 reason: "
+                     f"{h.get('reason')} \u00b7 by {h.get('user')}")
+        elif kind == "manual_item":
+            pdf.note(f"\u25b8 manual item {h.get('code')} "
+                     f"{h.get('description')} \u00b7 amount "
+                     f"{h.get('amount')} \u00b7 reason: {h.get('reason')}")
+
+    # --- notices (incl. blocking reasons) --------------------------------
+    pdf.section("Validation notices")
+    for n in (validation.get("notices") or []):
+        pdf.note(f"\u25b8 {n.get('code')}: {n.get('message')}")
+    for w in (validation.get("warnings") or []):
+        pdf.note(f"\u25b0 {w.get('code')}: {w.get('message')}")
+    for b in (validation.get("blocking") or []):
+        pdf.note(f"\u2716 BLOCKING {b.get('code')}: {b.get('message')}")
+    return pdf
+
+
+def build_final_railway_pdf(claim: dict, consolidated: dict,
+                            validation: dict, *,
+                            margins: Optional[dict] = None,
+                            generated_at: Optional[str] = None
+                            ) -> tuple[bytes, int]:
+    """Render the internal final Railway consolidated bill (two passes
+    for a true 'Page X of Y')."""
+    if generated_at is None:
+        generated_at = datetime.now(timezone.utc).strftime(
+            "%Y-%m-%d %H:%M UTC")
+    first = _render_final_railway(claim, consolidated, validation,
+                                  generated_at, None, margins)
+    total = first.page
+    second = _render_final_railway(claim, consolidated, validation,
+                                   generated_at, total, margins)
+    return bytes(second.output()), total
+
+
+def build_letterhead_test_pdf(margins: Optional[dict] = None,
+                              generated_at: Optional[str] = None
+                              ) -> tuple[bytes, int]:
+    """Test Print Preview page: content only inside the printable area;
+    the reserved letterhead area (top margin) stays completely blank."""
+    if generated_at is None:
+        generated_at = datetime.now(timezone.utc).strftime(
+            "%Y-%m-%d %H:%M UTC")
+    claim = {"scheme": "cghs", "claim_id": "letterhead-test"}
+    pdf = _Doc(claim, "test_print", generated_at, None, margins=margins)
+    pdf.add_page()
+    pdf.h1("Letterhead print test")
+    cfg = pdf.page_margins
+    pdf.note(f"Generated {generated_at} \u00b7 configured margins (mm): "
+             f"top {cfg['top']} \u00b7 bottom {cfg['bottom']} \u00b7 "
+             f"left {cfg['left']} \u00b7 right {cfg['right']}")
+    pdf.note("The area ABOVE this point (the top margin) is the reserved "
+             "letterhead area and is intentionally left blank on every "
+             "page \u2014 your pre-printed letterhead shows through.")
+    pdf.ln(2)
+    pdf.section("Printable content area")
+    for i in range(1, 6):
+        pdf.note(f"Sample printable line {i} \u2014 text stays inside the "
+                 "configured printable area on every page.")
+    pdf.ln(2)
+    pdf.kv_grid([("Test", "Letterhead test print"),
+                 ("Page", f"{pdf.page_no()}"),
+                 ("Reserved area", "blank (top margin)"),
+                 ("Banner", "footer, inside bottom margin")], cols=2)
+    data = pdf.output()
+    return bytes(data), pdf.page

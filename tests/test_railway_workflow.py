@@ -14,7 +14,7 @@ Mandated scenario coverage (Phase 7 brief §9):
   3  patient+financial field preservation -> test_patient_and_financial_fields_preserved
   4  dept line-item reconciliation        -> test_department_line_items_reconciled
   5  duplicate approve/reject/undo        -> test_duplicate_approve_reject_undo
-  6  portal raw-text preservation         -> test_portal_raw_text_preserved_awaiting_sample
+  6  no Railway portal step (Phase 9.5)   -> test_portal_raw_text_preserved_awaiting_sample
   7  catalogue import + validation        -> test_catalogue_import_preview_and_validation
   8  duplicate/conflicting rate records   -> test_duplicate_and_conflicting_rate_records
   9  matching cannot read CGHS catalogue  -> test_matching_never_reads_cghs_catalogue
@@ -429,16 +429,13 @@ def test_portal_raw_text_preserved_awaiting_sample(client):
     assert p["raw_chars"] == len(raw)
     assert "CGHS" in p["note"]
 
+    # Phase 9.5 Section D: the Railway workflow has NO portal-paste
+    # step. portal_raw sent with a Railway claim is ignored — no
+    # PortalClaimPaste is created, the CGHS parser never runs, and
+    # draft review never requires portal text.
     cid = _save_rw(client, ext=None, title="p7 portal", portal_raw=raw)
     claim = client.get(f"/api/claims/railway/{cid}")
-    paste = claim["portal_paste"]
-    assert paste["scheme"] == "railway"
-    assert paste["raw_text"] == raw                     # byte-exact
-    assert paste["parse_status"] == "awaiting_sample"
-    assert paste["mapping_status"] == "awaiting_sample"
-    # the CGHS parser never ran on this text
-    assert paste.get("fields") in (None, [])
-    assert paste.get("rows") in (None, [])
+    assert claim["portal_paste"] is None
 
     # CGHS parse endpoint still requires/uses its own scheme (guard)
     status, c = client("/api/portal/parse",

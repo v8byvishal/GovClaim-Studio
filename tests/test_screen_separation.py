@@ -24,7 +24,8 @@ def test_scheme_scoped_controls_exist():
     html = HTML.read_text(encoding="utf-8")
     for plain, rw in [
         ("patientName", "rwPatientName"),
-        ("portalPaste", "rwPortalPaste"),
+        # Phase 9.5 Section D: Railway has NO portal paste control —
+        # CGHS keeps portalPaste, the Railway screen never gets one
         ("hospitalPdf", "rwHospitalPdf"),
         ("rateFile", "rwRateFile"),
         ("deptRows", "rwDeptRows"),

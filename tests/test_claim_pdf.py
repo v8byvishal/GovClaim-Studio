@@ -625,7 +625,8 @@ def test_missing_catalogue_no_fabricated_rate(client):
 
 
 # ---------------------------------------------------------------------------
-# 12. Missing portal sample → no invented portal layout
+# 12. Railway has no portal step → nothing stored, nothing invented
+#     (Phase 9.5 Section D removed the Railway portal-paste workflow)
 # ---------------------------------------------------------------------------
 def test_missing_portal_sample_no_invented_layout(client):
     raw = ("RAILWAY PORTAL TEXT LINE ONE\n"
@@ -642,19 +643,18 @@ def test_missing_portal_sample_no_invented_layout(client):
                                                "5,000.00")]}]))
     cid = save(client, payload)
     r = client.get(f"/api/claims/railway/{cid}")
-    paste = r.get_json()["portal_paste"]
-    assert paste["parse_status"] == "awaiting_sample"
-    assert paste["mapping_status"] == "awaiting_sample"
+    # Phase 9.5 Section D: Railway has NO portal-paste step — the pasted
+    # text is not stored, not parsed and never appears in the document.
+    assert r.get_json()["portal_paste"] is None
     doc = preview(client, "railway", cid)
     full = full_text(doc)
-    # status shown, raw text verbatim, NO invented rows or field labels
-    assert "awaiting_sample" in full
+    # no invented rows, no portal section content, no CGHS-only wording
     idx = [full.find(s) for s in (
         "RAILWAY PORTAL TEXT LINE ONE",
         "CLAIM AMOUNT: 5000.00",
         "RAILWAY PORTAL TEXT LINE THREE")]
-    assert all(i >= 0 for i in idx) and idx == sorted(idx)
-    assert "No parsed rows \u2014 no portal layout is invented" in full
+    assert all(i < 0 for i in idx)
+    assert "awaiting_sample" not in full
     assert "conservative line parse" not in full   # CGHS-only wording
     assert "Reviewed portal corrections" not in full
 

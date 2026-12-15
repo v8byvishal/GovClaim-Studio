@@ -274,14 +274,14 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
 
       <section class="page" id="page-railway">
         <div class="page-head">
-          <div><div class="eyebrow">Railway government claim preparation</div><h1>Railway Billing</h1><p>Bring the hospital bill and Railway claim data together in one claim.</p></div>
+          <div><div class="eyebrow">Railway government claim preparation</div><h1>Railway Billing</h1><p>The hospital PDF is the source document — 4-step workflow, no portal paste required.</p></div>
           <div class="head-actions"><button class="btn" id="rwNewClaimBtn">＋ New claim</button><button class="btn primary" id="rwSaveClaimBtn">Save draft</button></div>
         </div>
         <div class="workflow" aria-label="Claim workflow">
-          <div class="wf-step active"><span class="wf-n">01</span><div><strong>Hospital bill</strong><small>Patient & bill details</small></div></div>
-          <div class="wf-step"><span class="wf-n">02</span><div><strong>Portal data</strong><small>Main claim rows</small></div></div>
-          <div class="wf-step"><span class="wf-n">03</span><div><strong>Department review</strong><small>Pharmacy & consumables</small></div></div>
-          <div class="wf-step"><span class="wf-n">04</span><div><strong>Final PDF</strong><small>Reconcile & generate</small></div></div>
+          <div class="wf-step active"><span class="wf-n">01</span><div><strong>Hospital Bill</strong><small>Upload PDF · extract patient & bill</small></div></div>
+          <div class="wf-step"><span class="wf-n">02</span><div><strong>Department Review</strong><small>Dept-wise line items from the PDF</small></div></div>
+          <div class="wf-step"><span class="wf-n">03</span><div><strong>Codes & Corrections</strong><small>Add / correct / void / merge — approved only</small></div></div>
+          <div class="wf-step"><span class="wf-n">04</span><div><strong>Final Bill</strong><small>Consolidated internal Railway bill</small></div></div>
         </div>
 
         <div class="grid-main">
@@ -311,15 +311,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           </section>
 
           <section class="card">
-            <div class="card-head"><div><div class="eyebrow">Input 02</div><div class="card-title">Railway claim data paste</div><div class="card-desc">Optional: paste claim rows copied from a Railway portal or approved claim source. This remains separate from hospital PDF extraction.</div></div><span class="tag purple">Portal input</span></div>
-            <textarea class="portal-area" id="rwPortalPaste" placeholder="Click here and paste the copied Railway claim table…"></textarea>
-            <div class="portal-tools"><span class="helper">Original pasted content must be retained with the claim.</span><div class="btn-row"><button class="btn small" id="rwClearPaste">Clear</button><button class="btn primary small" id="rwParsePaste">Parse preview</button></div></div>
-            <div id="rwPortalFeedback" class="helper" style="margin-top:9px">No portal rows parsed yet.</div>
-            <div id="rwPortalPreview" style="margin-top:10px;display:none">
-              <div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Portal row preview</strong><span class="tag" id="rwPortalRowCount">0 rows</span></div>
-              <div class="table-wrap"><table><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody id="rwPortalRows"></tbody></table></div>
-            </div>
-            <div style="height:1px;background:var(--line);margin:17px 0"></div>
+            <div class="card-head"><div><div class="eyebrow">Input 02</div><div class="card-title">Rates &amp; corrections workspace</div><div class="card-desc">No portal paste step exists in this workflow — the hospital PDF is the only source. Import your Railway rate list below; use “Codes &amp; Corrections” further down to add codes, correct rows or void rows.</div></div><span class="tag purple">No portal step</span></div>
             <div class="card-head"><div><div class="eyebrow">Rate input</div><div class="card-title">Semi-Private rate list</div><div class="card-desc">Upload your Semi-Private base rate list. It will be used for the three procedure-rate options below.</div></div><span class="tag gold">User supplied rates</span></div>
             <input id="rwRateFile" type="file" accept=".csv" hidden>
             <div class="rate-upload"><div class="rate-icon">▤</div><div><strong id="rwRateTitle">No Railway rate list selected</strong><small id="rwRateSub">CSV only · import preview required · no rate is guessed or fabricated</small></div><button class="btn small" id="rwChooseRate">Choose rate CSV</button></div>
@@ -370,7 +362,35 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
             <button class="dept-tab" data-scheme-dept="railway" data-dept="OT Consumables">OT Consumables <span>0</span></button>
             <button class="dept-tab" data-scheme-dept="railway" data-dept="Ward Consumables">Ward Consumables <span>0</span></button>
           </div>
-          <div class="table-wrap"><table><thead><tr><th>Item ID / Code</th><th>Item description</th><th>HSN</th><th>PMIS / Reference</th><th>Qty</th><th>Unit rate</th><th>Amount</th><th>Source</th></tr></thead><tbody id="rwDeptRows"><tr><td class="empty-cell" colspan="8">Upload a hospital PDF to populate this department.</td></tr></tbody></table></div>
+          <div class="table-wrap"><table><thead><tr><th>Item ID / Code</th><th>Item description</th><th>HSN</th><th>PMIS / Reference</th><th>Qty</th><th>Unit rate</th><th>Amount</th><th>Source</th><th>Actions</th></tr></thead><tbody id="rwDeptRows"><tr><td class="empty-cell" colspan="9">Upload a hospital PDF to populate this department.</td></tr></tbody></table></div>
+        </section>
+
+        <section class="card" style="margin-top:14px" id="rwCodesCard">
+          <div class="card-head"><div><div class="eyebrow">Step 3 · Codes &amp; Corrections</div><div class="card-title">Add New Item / Code · correct · void</div><div class="card-desc">Add a manual Railway code with the rate you explicitly approve (never invented), correct extracted rows — the original extracted value and the approved corrected value are kept as two separate representations — or void a row with a reason. Extraction evidence is never overwritten or deleted.</div></div><span class="tag gold">Approval + reason required</span></div>
+          <div class="btn-row" style="margin-bottom:9px">
+            <button class="btn primary small" id="rwAddItemBtn">Add New Item / Code</button>
+            <button class="btn small" id="rwRefreshWorkflow">Refresh history</button>
+          </div>
+          <div id="rwAddItemForm" hidden style="border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:11px">
+            <div class="patient-grid">
+              <div class="field"><label>Code</label><input id="rwMiCode" placeholder="Manual Railway code"></div>
+              <div class="field"><label>Description</label><input id="rwMiDesc" placeholder="Item description"></div>
+              <div class="field"><label>Department</label><input id="rwMiDept" placeholder="e.g. IP Pharmacy"></div>
+              <div class="field"><label>Payer category</label><select id="rwMiPayer"><option value="payer">Payer</option><option value="patient_payable">Patient payable</option></select></div>
+              <div class="field"><label>Qty</label><input id="rwMiQty" inputmode="decimal" placeholder="0"></div>
+              <div class="field"><label>Unit</label><input id="rwMiUnit" placeholder="each"></div>
+              <div class="field"><label>Rate (₹)</label><input id="rwMiRate" inputmode="decimal" placeholder="Enter the approved rate — never invented"></div>
+              <div class="field"><label>Amount (₹)</label><input id="rwMiAmount" inputmode="decimal" placeholder="qty × rate"></div>
+              <div class="field" style="grid-column:span 2"><label>Reason</label><input id="rwMiReason" placeholder="Why this item / code is needed"></div>
+              <div class="field"><label>Approval</label><select id="rwMiApproval"><option value="pending">Pending approval</option><option value="approved">Approved</option></select></div>
+              <div class="field"><label>Save to Railway Custom Codes</label><select id="rwMiSaveList"><option value="no">No</option><option value="yes">Yes</option></select></div>
+            </div>
+            <div class="btn-row" style="margin-top:9px"><button class="btn primary small" id="rwMiSubmit">Add item</button><button class="btn small" id="rwMiCancel">Cancel</button></div>
+          </div>
+          <div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Manual items / codes (two-representation audit)</strong><span class="tag" id="rwManualCount">0</span></div>
+          <div class="table-wrap"><table><thead><tr><th>Code</th><th>Description</th><th>Dept</th><th>Payer</th><th>Qty</th><th>Unit</th><th>Rate</th><th>Amount</th><th>Approval</th><th>Reason</th></tr></thead><tbody id="rwManualRows"><tr><td class="empty-cell" colspan="10">No manual items yet.</td></tr></tbody></table></div>
+          <div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Corrections &amp; voids (audit history)</strong><span class="tag" id="rwCorrCount">0</span></div>
+          <div class="dup-empty" id="rwCorrHistory">No corrections or voids yet — extracted rows stay untouched until you correct or void one with a reason (original values are always preserved).</div>
         </section>
 
         <section class="card" style="margin-top:14px">
@@ -384,12 +404,14 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <div class="card-head"><div><div class="eyebrow">Final claim</div><div class="card-title">Bill summary & reconciliation</div><div class="card-desc">Keep hospital gross, portal claim, patient payable and payer payable separate. Department annexures must not be counted twice.</div></div><span class="tag gold">Review required</span></div>
           <div class="reconcile">
             <div class="metric"><label>Hospital bill total</label><strong id="rwHospitalTotal">—</strong><small>From hospital PDF</small></div>
-            <div class="metric"><label>Portal claim total</label><strong id="rwPortalTotal">—</strong><small>From pasted portal rows</small></div>
+            <div class="metric"><label>Consolidated total</label><strong id="rwConsolidatedTotal">—</strong><small>From approved consolidation</small></div>
             <div class="metric"><label>Payer payable</label><strong id="rwPayerTotal">—</strong><small>From payer section</small></div>
             <div class="metric"><label>Patient payable</label><strong id="rwPatientTotal">—</strong><small>From patient section</small></div>
           </div>
-          <div class="review-bar" id="rwReviewBar"><div><strong>Railway review</strong><span>Load or save a draft to review patient, financial, department, duplicate, portal and catalogue status in one place.</span></div><span class="tag gold">Review required</span></div>
+          <div class="review-bar" id="rwReviewBar"><div><strong>Railway review</strong><span>Load or save a draft to review patient, financial, department, duplicate, codes and catalogue status in one place — no portal paste is required.</span></div><span class="tag gold">Review required</span></div>
           <div id="rwReviewView" style="margin-top:11px"></div>
+          <div class="btn-row" style="margin-top:11px"><button class="btn primary gold" id="rwFinalBillBtn" title="Build FINAL — INTERNAL RAILWAY CONSOLIDATED BILL from the hospital PDF source + approved corrections + approved merges + approved codes. No portal paste required.">Generate Final Railway Bill</button></div>
+          <div class="dup-empty" id="rwFinalBillOut" style="margin-top:9px">The internal consolidated bill is generated from approved inputs only — pending manual items or unresolved duplicate candidates block generation with explicit reasons. It is never presented as an official Railway submission format.</div>
         </section>
 
         <section class="card" style="margin-top:14px">
@@ -412,6 +434,80 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
         <div class="settings-grid">
           <section class="card"><div class="card-head"><div><div class="card-title">Hospital profile</div><div class="card-desc">Used in the generated claim PDF.</div></div></div><div class="field" style="margin-bottom:9px"><label>Hospital name</label><input placeholder="Hospital name"></div><div class="field"><label>Hospital address</label><input placeholder="Hospital address"></div><div class="field" style="margin-top:9px"><label>Empanelment reference</label><input placeholder="Reference number"></div></section>
           <section class="card"><div class="card-head"><div><div class="card-title">PDF print settings</div><div class="card-desc">A4 page layout and letterhead spacing.</div></div></div><div class="setting-line"><div><strong>Page size</strong><small>Final claim PDF</small></div><span class="tag">A4</span></div><div class="setting-line"><div><strong>Orientation</strong><small>Default output</small></div><span class="tag">Portrait</span></div><div class="setting-line"><div><strong>PDF renderer</strong><small>A4 draft renderer (fpdf2)</small></div><span class="tag green">Draft ready</span></div></section>
+          <section class="card" id="adminCard"><div class="card-head"><div><div class="card-title">Admin &amp; Rates</div><div class="card-desc">Master rate overrides are LOCKED in normal mode. Enable Admin Mode with your private PIN (created once by the owner — no default PIN exists) to add, edit, approve or revoke overrides. Sessions are in-memory only: restarting the app disables Admin Mode.</div></div><span class="tag" id="adminStatusTag">Admin locked</span></div>
+            <div class="setting-line"><div><strong>Admin PIN status</strong><small id="adminPinLine">Checking…</small></div><span class="tag" id="adminPinTag">—</span></div>
+            <div class="btn-row" style="margin-top:9px">
+              <input id="adminSetupPin" type="password" inputmode="numeric" placeholder="New owner PIN (4–12 digits)" style="flex:1;min-width:150px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <input id="adminSetupConfirm" type="password" inputmode="numeric" placeholder="Confirm PIN" style="flex:1;min-width:120px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <button class="btn small" id="adminSetupBtn">Create Admin PIN</button>
+            </div>
+            <div class="btn-row" style="margin-top:7px">
+              <input id="adminEnablePin" type="password" inputmode="numeric" placeholder="Enter PIN to enable Admin Mode" style="flex:1;min-width:150px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <button class="btn primary small" id="adminEnableBtn">Enable Admin Mode</button>
+              <button class="btn small" id="adminLockBtn">Lock now</button>
+            </div>
+            <div class="btn-row" style="margin-top:7px">
+              <input id="adminCurrentPin" type="password" inputmode="numeric" placeholder="Current PIN" style="flex:1;min-width:110px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <input id="adminNewPin" type="password" inputmode="numeric" placeholder="New PIN" style="flex:1;min-width:110px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <input id="adminNewConfirm" type="password" inputmode="numeric" placeholder="Confirm new PIN" style="flex:1;min-width:110px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <button class="btn small" id="adminChangePinBtn">Change PIN</button>
+            </div>
+            <div class="section-toolbar" style="margin:13px 0 7px"><strong style="font-size:10px">Approved Master Rate Overrides</strong><span class="tag" id="ovrCount">0</span></div>
+            <div class="btn-row" style="margin-bottom:7px">
+              <select id="ovrScheme" style="border:1px solid var(--line);border-radius:8px;padding:7px"><option value="cghs">CGHS</option><option value="railway">Railway</option></select>
+              <input id="ovrSearch" placeholder="Search code / description / reason" style="flex:1;min-width:140px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <button class="btn small" id="ovrSearchBtn">Search</button>
+            </div>
+            <div class="table-wrap"><table><thead><tr><th>Scheme</th><th>Code</th><th>Particular</th><th>Original catalogue rate</th><th>Approved override rate</th><th>Reason</th><th>Approval status</th><th>Approval date</th><th>Lock status</th><th>Actions</th></tr></thead><tbody id="ovrRows"><tr><td class="empty-cell" colspan="10">No overrides yet.</td></tr></tbody></table></div>
+            <div class="btn-row" style="margin-top:9px">
+              <input id="ovrCode" placeholder="Catalogue code" style="flex:1;min-width:100px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <input id="ovrRate" inputmode="decimal" placeholder="Override rate" style="flex:1;min-width:100px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <input id="ovrReason" placeholder="Reason (required)" style="flex:2;min-width:140px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <button class="btn primary small" id="ovrAddBtn">Add override (admin)</button>
+            </div>
+            <div class="helper" style="margin-top:7px">Normal mode keeps master rate editing locked. Overrides never modify the catalogue file: the original catalogue value is preserved beside every override with a full add/edit/approve/revoke history. No automatic 5% or blanket increase exists anywhere.</div>
+          </section>
+          <section class="card" id="localRatesCard"><div class="card-head"><div><div class="card-title">Local Rates</div><div class="card-desc">Hospital-local code books, separate for CGHS and Railway and starting empty. Rate 0 = PASS-THROUGH (source rate/amount preserved); rate &gt; 0 = FIXED (qty × fixed rate). Original source values are always kept beside the calculated amount.</div></div><span class="tag" id="lrCount">0 codes</span></div>
+            <div class="btn-row" style="margin-bottom:7px">
+              <select id="lrScheme" style="border:1px solid var(--line);border-radius:8px;padding:7px"><option value="cghs">CGHS code book</option><option value="railway">Railway code book</option></select>
+              <input id="lrSearch" placeholder="Search code / description" style="flex:1;min-width:140px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <button class="btn small" id="lrSearchBtn">Search</button>
+            </div>
+            <div class="table-wrap"><table><thead><tr><th>Code</th><th>Description</th><th>Rate</th><th>Rate type / status</th><th>Edit</th><th>Deactivate</th></tr></thead><tbody id="lrRows"><tr><td class="empty-cell" colspan="6">No local codes yet — this code book starts empty.</td></tr></tbody></table></div>
+            <div class="btn-row" style="margin-top:9px">
+              <input id="lrCode" placeholder="Code (unique per scheme)" style="flex:1;min-width:100px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <input id="lrDesc" placeholder="Description" style="flex:2;min-width:130px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <input id="lrRate" inputmode="decimal" placeholder="Rate (0 = pass-through)" style="flex:1;min-width:110px;border:1px solid var(--line);border-radius:8px;padding:8px">
+              <button class="btn primary small" id="lrAddBtn">Add local code</button>
+            </div>
+            <div class="helper" style="margin-top:7px">CGHS and Railway code books are strictly separate — a code added to one never appears in the other. Every add/edit/deactivate keeps a full change history with reason and timestamp; deactivation asks for confirmation.</div>
+          </section>
+          <section class="card" id="letterheadCard"><div class="card-head"><div><div class="card-title">Letterhead &amp; Print</div><div class="card-desc">A4 page margins in millimetres. The top margin is the reserved letterhead area — completely blank on every page of every PDF (pre-printed letterhead, no logo is drawn).</div></div><span class="tag green" id="lhSavedTag">Loaded</span></div>
+            <div class="patient-grid">
+              <div class="field"><label>Top margin (mm)</label><input id="lhTop" inputmode="decimal" value="14"></div>
+              <div class="field"><label>Bottom margin (mm)</label><input id="lhBottom" inputmode="decimal" value="18"></div>
+              <div class="field"><label>Left margin (mm)</label><input id="lhLeft" inputmode="decimal" value="14"></div>
+              <div class="field"><label>Right margin (mm)</label><input id="lhRight" inputmode="decimal" value="14"></div>
+            </div>
+            <div class="btn-row" style="margin-top:9px">
+              <button class="btn small" id="lhPresetStandard">Standard letterhead (60/20/12/12)</button>
+              <button class="btn small" id="lhPresetShort">Short letterhead (top 45)</button>
+              <button class="btn small" id="lhPresetPlain">Plain paper (top 15)</button>
+            </div>
+            <div class="btn-row" style="margin-top:7px">
+              <button class="btn primary small" id="lhSaveBtn">Save Margin Settings</button>
+              <button class="btn small" id="lhTestBtn">Test Print Preview</button>
+              <button class="btn small" id="lhResetBtn">Reset Defaults</button>
+            </div>
+            <div id="lhPreviewWrap" style="margin-top:13px">
+              <div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Live A4 preview</strong><span class="tag" id="lhPreviewTag">top 14 · bottom 18 · left 14 · right 14 mm</span></div>
+              <div id="lhA4" style="position:relative;width:210px;height:297px;background:#fff;border:1px solid var(--line);box-shadow:0 2px 8px rgba(0,0,0,.06);margin:0 auto;overflow:hidden">
+                <div id="lhReserved" style="position:absolute;left:0;right:0;top:0;height:14px;background:repeating-linear-gradient(45deg,#f4efe3,#f4efe3 6px,#efe7d4 6px,#efe7d4 12px);border-bottom:1px dashed #b9a06a;box-sizing:border-box"><span style="position:absolute;left:4px;top:2px;font-size:7px;color:#8a7434">Reserved letterhead area — blank on every page</span></div>
+                <div id="lhPrintable" style="position:absolute;left:14px;right:14px;top:14px;bottom:18px;border:1px solid #9ec3e8;background:#f7fbff;box-sizing:border-box"><span style="position:absolute;left:4px;top:3px;font-size:7px;color:#3f6f9c">Printable content area</span></div>
+              </div>
+            </div>
+            <div class="helper" style="margin-top:9px">Applies to CGHS draft PDFs, Railway draft PDFs, the internal Railway consolidated bill, department annexures and multi-page tables. Page numbers and draft banners stay inside the bottom margin, never inside the reserved area.</div>
+          </section>
         </div>
       </section>
     </main>
@@ -578,24 +674,19 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
       el(scheme,'wardNote').innerHTML=wardNotes[btn.dataset.ward];
     }));
 
-    el(scheme,'parsePaste').addEventListener('click',async ()=>{
+    /* Phase 9.5 Section D: the Railway page no longer renders a portal
+       paste textarea or Parse preview button — these listeners exist
+       only for the CGHS portal workflow (unchanged). */
+    const parseBtn = el(scheme,'parsePaste');
+    if(parseBtn) parseBtn.addEventListener('click',async ()=>{
       if(scheme==='cghs'){
         /* Phase 3: CGHS preview uses the same server-side parser that
-           persists the claim — Railway keeps its existing workflow. */
+           persists the claim. Railway has no portal step at all. */
         if(window.GCSX && window.GCSX.parsePortal){ await window.GCSX.parsePortal(); }
-        return;
       }
-      const raw=el(scheme,'portalPaste').value;
-      /* Phase 7 — Railway portal: raw capture ONLY. No parser is invented
-         (no sample was supplied), unknown content is preserved byte-exact,
-         and CGHS field mappings are never applied to Railway text. */
-      el(scheme,'portalFeedback').innerHTML='<span class="tag gold">AWAITING RAILWAY PORTAL SAMPLE</span> Field mappings are not invented — '+raw.length+' character(s) are kept exactly as pasted and stored with the claim. CGHS mappings are never applied to Railway.';
-      el(scheme,'portalFeedback').style.color='var(--amber)';
-      el(scheme,'portalRows').innerHTML='<tr><td colspan="5" class="empty-cell">No Railway portal sample supplied — row parsing is not attempted.</td></tr>';
-      el(scheme,'portalPreview').style.display='block';el(scheme,'portalRowCount').textContent='0 rows';
-      el(scheme,'portalTotal').textContent='—';
     });
-    el(scheme,'clearPaste').addEventListener('click',()=>{el(scheme,'portalPaste').value='';el(scheme,'portalPreview').style.display='none';el(scheme,'portalFeedback').textContent='No claim rows parsed yet.';el(scheme,'portalTotal').textContent='—';if(scheme==='cghs'&&window.GCSX&&window.GCSX.resetPortal){window.GCSX.resetPortal();}toast('Paste area cleared.');});
+    const clearBtn = el(scheme,'clearPaste');
+    if(clearBtn) clearBtn.addEventListener('click',()=>{el(scheme,'portalPaste').value='';el(scheme,'portalPreview').style.display='none';el(scheme,'portalFeedback').textContent='No claim rows parsed yet.';const pt=el(scheme,'portalTotal');if(pt)pt.textContent='—';if(scheme==='cghs'&&window.GCSX&&window.GCSX.resetPortal){window.GCSX.resetPortal();}toast('Paste area cleared.');});
 
     pageEl(scheme).querySelectorAll('[data-dept]').forEach(btn=>btn.addEventListener('click',()=>{
       pageEl(scheme).querySelectorAll('[data-dept]').forEach(x=>x.classList.toggle('active',x===btn));
@@ -608,7 +699,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
       if(!confirm(`Start a new ${scheme.toUpperCase()} claim? Unsaved UI entries will be cleared.`))return;
       pageEl(scheme).querySelectorAll('input:not([type=file]),textarea').forEach(x=>x.value='');
       pageEl(scheme).querySelectorAll('select').forEach(x=>x.selectedIndex=0);
-      el(scheme,'pdfMeta').hidden=true;el(scheme,'portalPreview').style.display='none';el(scheme,'portalTotal').textContent='—';
+      el(scheme,'pdfMeta').hidden=true;const npp=el(scheme,'portalPreview');if(npp)npp.style.display='none';const npt=el(scheme,'portalTotal');if(npt)npt.textContent='—';
       el(scheme,'pdfTitle').textContent='Choose or drop a hospital PDF';el(scheme,'pdfStatus').textContent='No file selected';toast('New blank claim workspace ready.');
     });
     el(scheme,'previewClaim').addEventListener('click',async()=>{
@@ -776,7 +867,9 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
      mappings or analysis; CGHS dupState/rateState stay untouched). */
   const rwState = {claimId: null, mappings: [], mappingsLoaded: false,
                    dupDecisions: [], dupAnalysis: null, analysis: null,
-                   catalogue: null};
+                   catalogue: null,
+                   /* Phase 9.5 Section D — Railway workflow state */
+                   manualItems: [], corrections: [], voids: []};
   /* Phase 3 — portal paste (CGHS only; Railway keeps its existing flow) */
   const portalState = {cghs: {parsed: null, corrections: []}};
   /* Phase 3 — loaded-draft history: top-level corrections + source conflicts */
@@ -906,15 +999,21 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     input.title = bits.join(' · ');
   }
 
-  function renderDept(scheme, dept){
+  function renderDept(scheme, dept, deptIdx){
     const body = el(scheme,'deptRows'); if(!body) return;
-    if(!dept){ body.innerHTML='<tr><td class="empty-cell" colspan="8">Upload a hospital PDF to populate this department.</td></tr>'; return; }
+    const span = scheme==='railway' ? 9 : 8;
+    if(!dept){ body.innerHTML='<tr><td class="empty-cell" colspan="'+span+'">Upload a hospital PDF to populate this department.</td></tr>'; return; }
     const suffix = dept.section==='patient_payable' ? ' · patient' : '';
-    body.innerHTML = dept.items.map(it=>{
+    body.innerHTML = dept.items.map((it, ii)=>{
       const ref = [it.pmis_reference].concat(it.alias_parts||[]).filter(Boolean).join(', ');
       const cls = it.review==='review' ? ' class="row-review"' : '';
       const qty = (it.qty_raw||'—') + (it.unit?' '+it.unit:'');
       const title = 'raw: '+String(it.raw_text||'').replace(/\n/g,' | ').slice(0,180)+' · check: '+it.check+' · confidence: '+it.confidence;
+      /* Phase 9.5 Section D — Railway rows get Correct / Void actions
+         (approved records only; originals are never overwritten). */
+      const action = scheme==='railway'
+        ? '<td><div style="display:flex;gap:4px"><button class="btn small" data-rw-correct data-di="'+(deptIdx==null?0:deptIdx)+'" data-ii="'+ii+'">Correct</button><button class="btn small" data-rw-void data-di="'+(deptIdx==null?0:deptIdx)+'" data-ii="'+ii+'">Void</button></div></td>'
+        : '';
       return '<tr'+cls+' title="'+esc(title)+'">'+
         '<td class="mono">'+esc(it.sl_no||'—')+(it.service_code?' / '+esc(it.service_code):'')+'</td>'+
         '<td>'+esc(it.item_name||it.description_raw||'—')+'</td>'+
@@ -923,8 +1022,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         '<td>'+esc(qty)+'</td>'+
         '<td>'+esc(it.unit_rate_raw||'—')+'</td>'+
         '<td>'+esc(it.amount_raw||'—')+(it.check==='amount_mismatch'?' ⚠':'')+'</td>'+
-        '<td>p.'+esc(it.source_page)+suffix+'</td></tr>';
-    }).join('') || '<tr><td class="empty-cell" colspan="8">No rows in this department.</td></tr>';
+        '<td>p.'+esc(it.source_page)+suffix+'</td>'+action+'</tr>';
+    }).join('') || '<tr><td class="empty-cell" colspan="'+span+'">No rows in this department.</td></tr>';
   }
 
   function renderTabs(scheme, data){
@@ -940,11 +1039,11 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       b.addEventListener('click', ()=>{
         tabs.querySelectorAll('.dept-tab').forEach(x=>x.classList.remove('active'));
         b.classList.add('active');
-        renderDept(scheme, d);
+        renderDept(scheme, d, i);
       });
       tabs.appendChild(b);
     });
-    renderDept(scheme, depts[0]||null);
+    renderDept(scheme, depts[0]||null, 0);
     const status = el(scheme,'deptStatus');
     if(status){ status.textContent = depts.length+' departments · '+data.stats.item_count+' items · extracted'; status.className='tag gold'; }
     /* reconciliation metrics from printed totals */
@@ -1279,13 +1378,16 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
           put('rwAuthorizationAmount',c.finance.authorization_amount); put('rwDepositTotal',c.finance.deposit_total);
           put('rwToPayTotal',c.finance.to_pay_total); put('rwNetPayable',c.finance.net_payable);
         }
-        const ta=$('rwPortalPaste');
-        if(ta && c.portal_paste && typeof c.portal_paste.raw_text==='string') ta.value=c.portal_paste.raw_text;
         rwState.claimId=claimId;
         rwState.mappings=c.rate_mappings||[];
         rwState.mappingsLoaded=true;
         rwState.dupDecisions=c.duplicate_decisions||[];
         rwState.dupAnalysis=null;
+        /* Phase 9.5 Section D — restore manual items / corrections / voids */
+        rwState.manualItems=c.railway_manual_items||[];
+        rwState.corrections=c.railway_corrections||[];
+        rwState.voids=c.railway_voids||[];
+        if(window.GCSX.renderRwWorkflow) window.GCSX.renderRwWorkflow();
         try{
           const cat=await fetch('api/catalogue/railway').then(x=>x.json()).catch(()=>null);
           if(cat && cat.status){ rwState.catalogue=cat; if(window.GCSX.updateRwCatalogueStatus) window.GCSX.updateRwCatalogueStatus(cat); }
@@ -2136,7 +2238,12 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         rate_mappings: (scheme==='cghs' && rateState.mappings.length) ? rateState.mappings
           : (scheme==='railway' && rwState.mappings.length) ? rwState.mappings : undefined,
         /* Phase 6: crosswalk import audit log (batch provenance) */
-        crosswalk_imports: (scheme==='cghs' && xwState.imports.length) ? xwState.imports : undefined
+        crosswalk_imports: (scheme==='cghs' && xwState.imports.length) ? xwState.imports : undefined,
+        /* Phase 9.5 Section D: Railway workflow records travel with the
+           Railway draft (server rejects them on a CGHS claim). */
+        railway_manual_items: scheme==='railway' ? rwState.manualItems : undefined,
+        railway_corrections: scheme==='railway' ? rwState.corrections : undefined,
+        railway_voids: scheme==='railway' ? rwState.voids : undefined
       };
       const res = await fetch('api/claims',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       const data = await res.json().catch(()=>({}));
@@ -2287,7 +2394,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     if(!d){
       const st=state.railway;
       v.innerHTML = (st&&st.data)
-        ? '<div class="helper">Extraction loaded ('+esc(String((st.data.stats&&st.data.stats.item_count)||0))+' items) — save the draft to build the full Railway review (patient · finance · duplicates · portal · catalogue).</div>'
+        ? '<div class="helper">Extraction loaded ('+esc(String((st.data.stats&&st.data.stats.item_count)||0))+' items) — save the draft to build the full Railway review (patient · finance · duplicates · codes · catalogue).</div>'
         : '<div class="helper">No Railway draft loaded yet.</div>';
       if(bar){ const s=bar.querySelector('span'); if(s) s.textContent = (st&&st.data)? 'Extraction present — save to review' : 'Load or save a Railway draft to review'; }
       return;
@@ -2310,14 +2417,14 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     }).join('')).join('');
     const dds=d.duplicate_decisions||[];
     const rms=d.rate_mappings||[];
-    const pp=d.portal_paste;
     const cat=rwState.catalogue;
     const warns=((d.extraction&&d.extraction.warnings)||[]).filter(w=>w.severity==='warning'||w.severity==='error');
     const unresolved=[];
     if(warns.length) unresolved.push('<div class="rev-issue"><b>'+warns.length+'</b> extraction warning(s)/discrepancy(ies) retained from the source PDF (never auto-resolved)</div>');
     if(!cat||cat.status==='pending_catalogue') unresolved.push('<div class="rev-issue">Railway rate catalogue pending — matching & production calculations disabled</div>');
     if(!rms.length) unresolved.push('<div class="rev-issue">No approved Railway rate mappings yet (manual approval required per procedure)</div>');
-    if(pp && pp.parse_status==='awaiting_sample') unresolved.push('<div class="rev-issue">Portal field mappings awaiting a real Railway portal sample (raw text preserved)</div>');
+    const man=(d.railway_manual_items||[]), cor=(d.railway_corrections||[]), vo=(d.railway_voids||[]);
+    if(man.some(m=>m.approval!=='approved')) unresolved.push('<div class="rev-issue">Manual item(s) pending approval — approve before the final bill</div>');
     v.innerHTML=
       '<div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Patient & admission</strong><span class="tag purple">Railway</span></div>'+
       '<div class="finance-grid">'+(pats.length? pats.map(x=>'<div class="metric"><label>'+esc(x[0])+'</label><strong>'+esc(x[1])+'</strong></div>').join('') : '<span class="helper">— no patient fields —</span>')+'</div>'+
@@ -2327,8 +2434,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       (deptRows? '<div class="table-wrap"><table><thead><tr><th>Department</th><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Category</th></tr></thead><tbody>'+deptHtml+'</tbody></table></div>' : '<div class="helper">— no extraction —</div>')+
       '<div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Duplicate review</strong><span class="tag gold">'+dds.length+' decision(s)</span></div>'+
       '<div class="helper">'+(dds.length? dds.map(x=>'· '+esc(x.candidate_id)+' → '+esc(x.decision)+(x.status==='undone'?' (undone)':'')).join('<br>') : '— none recorded —')+'</div>'+
-      '<div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Portal information</strong><span class="tag">'+(pp? esc(pp.parse_status||'stored') : 'none')+'</span></div>'+
-      '<div class="helper">'+(pp? 'Raw text preserved byte-exact ('+String((pp.raw_text||'').length)+' chars) · mappings: '+esc(pp.mapping_status||'—')+' · CGHS mappings are never applied.' : '— no portal paste —')+'</div>'+
+      '<div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Codes &amp; corrections</strong><span class="tag">'+man.length+' manual · '+cor.length+' correction(s) · '+vo.length+' void(s)</span></div>'+
+      '<div class="helper">Hospital PDF is the only source — no portal paste step exists. Corrections keep the original extracted value next to the approved corrected value; voids require a reason and never delete evidence.</div>'+
       '<div class="section-toolbar" style="margin:11px 0 7px"><strong style="font-size:10px">Rate catalogue & matching</strong><span class="tag '+(cat&&cat.status==='imported'?'gold':'')+'">'+esc(cat&&cat.status==='imported'? ('imported · '+cat.count+' records') : 'pending_catalogue')+'</span></div>'+
       '<div class="helper">'+(rms.length? rms.length+' approved mapping(s): '+rms.map(m=>esc(m.catalogue_code||m.code||'')+' ('+esc(m.method||'')+')').join(', ') : '— no approved mappings —')+
       ' · production calculation: <strong>disabled</strong> until the Railway base-rate structure is confirmed.</div>'+
@@ -2361,6 +2468,9 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   window.GCSX.analyzeRates = analyzeRates;
   window.GCSX.renderXw = renderXw;
   window.GCSX.xwOpenFor = xwOpenFor;
+  /* Phase 9.5 — shared with the Settings / Railway workflow script */
+  window.GCSX.rwState = rwState;
+  window.GCSX.claimState = state;
 })();
 </script>
 <script>
@@ -2381,7 +2491,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       patient:{patient_name:'rwPatientName',age_raw:'rwPatientAge',sex:'rwPatientSex',uhid:'rwUhid',ip_number:'rwIpNumber',doctor:'rwDoctor',speciality:'rwSpeciality',ward_bed:'rwWardBed',doa_raw:'rwDoa',dod_raw:'rwDod'},
       bill:{bill_number:'rwBillNumber',bill_date_raw:'rwBillDate'},
       finance:{service_amount:'rwServiceAmount',total_discount:'rwTotalDiscount',amount_after_discount:'rwAfterDiscount',bill_of_supply:'rwBillOfSupply',tax_invoice:'rwTaxInvoice',total_payable:'rwTotalPayable',authorization_amount:'rwAuthorizationAmount',deposit_cash:'rwDepositCash',deposit_non_cash:'rwDepositNonCash',to_pay_cash:'rwToPayCash',to_pay_non_cash:'rwToPayNonCash',refunded:'rwToBeRefunded',net_payable:'rwNetPayable',amount_in_words:'rwAmountInWords'},
-      portal:'rwPortalPaste'
+      portal:''      /* Railway never reads or sends portal data */
     }
   };
   const val = id => { const el=$(id); return el ? String(el.value||'').trim() : ''; };
@@ -2451,6 +2561,479 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
 /* Phase 2 final step: the extraction-aware save (with snapshot + corrections)
    replaces the Phase 1 saveDraft defined above. */
 if(window.GCS && window.GCSX && window.GCSX.saveDraft){ window.GCS.saveDraft = window.GCSX.saveDraft; }
+</script>
+<script>
+/* Phase 9.5 — Settings (Admin & Rates, Local Rates, Letterhead & Print)
+   and the Railway 4-step workflow UI (Codes & Corrections + Final Bill).
+   Every outcome comes from the server — no simulated successes. */
+(function(){
+  const $ = id => document.getElementById(id);
+  const toast = msg => { const el=$('toast'); if(!el) return; el.textContent=msg; el.classList.add('show'); clearTimeout(window.__gcsP95); window.__gcsP95=setTimeout(()=>el.classList.remove('show'),3000); };
+  const esc = v => String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  /* Session-only Admin Mode token — held IN MEMORY only. Reloading or
+     restarting the app loses it (Admin Mode auto-disables), exactly as
+     required; it is never written to localStorage or the server. */
+  let adminToken = null;
+
+  async function api(path, opts){
+    opts = opts || {};
+    const headers = Object.assign({'Accept':'application/json'}, opts.headers||{});
+    if(adminToken) headers['X-Admin-Token'] = adminToken;
+    let body;
+    if(opts.body !== undefined){ headers['Content-Type']='application/json'; body=JSON.stringify(opts.body); }
+    const res = await fetch(path, Object.assign({}, opts, {headers, body}));
+    const data = await res.json().catch(()=>({}));
+    return {status: res.status, ok: res.ok, data};
+  }
+
+  /* ================= Letterhead & Print ================= */
+  const lhIds = ['lhTop','lhBottom','lhLeft','lhRight'];
+  function lhValues(){
+    const out = {};
+    lhIds.forEach(id=>{ out[id.slice(2).toLowerCase()] = parseFloat($(id).value); });
+    return out;
+  }
+  function lhValid(v){
+    return ['top','bottom','left','right'].every(k=>Number.isFinite(v[k]) && v[k]>=0);
+  }
+  function updatePreview(){
+    const v = lhValues();
+    if(!lhValid(v)) return;
+    const res=$('lhReserved'), pr=$('lhPrintable'), tag=$('lhPreviewTag');
+    if(res){ res.style.height = v.top+'px'; res.style.display = v.top<7?'none':'block'; }
+    if(pr){ pr.style.top=v.top+'px'; pr.style.bottom=v.bottom+'px'; pr.style.left=v.left+'px'; pr.style.right=v.right+'px'; }
+    if(tag) tag.textContent = 'top '+v.top+' · bottom '+v.bottom+' · left '+v.left+' · right '+v.right+' mm';
+  }
+  async function loadLetterhead(){
+    const r = await api('/api/settings');
+    if(!r.ok) { toast('Settings failed to load'); return; }
+    const m = r.data.letterhead || {};
+    lhIds.forEach(id=>{ const k=id.slice(2).toLowerCase(); if(m[k]!=null) $(id).value=m[k]; });
+    updatePreview();
+    const tag=$('lhSavedTag'); if(tag) tag.textContent='Saved settings loaded';
+  }
+  function applyPreset(name){
+    const cur = lhValues();
+    if(!lhValid(cur)) return;
+    if(name==='standard'){ $('lhTop').value=60; $('lhBottom').value=20; $('lhLeft').value=12; $('lhRight').value=12; }
+    else if(name==='short'){ $('lhTop').value=45; }
+    else if(name==='plain'){ $('lhTop').value=15; }
+    updatePreview();
+    toast('Preset applied — adjust manually if needed, then Save.');
+  }
+  async function saveLetterhead(){
+    const v = lhValues();
+    if(!lhValid(v)){ toast('Enter valid margins in mm'); return; }
+    const r = await api('/api/settings/letterhead', {method:'POST', body:{letterhead:v}});
+    if(!r.ok){ toast('Save failed: '+(r.data.error||r.status)); return; }
+    toast('Margin settings saved — applied to every PDF page.');
+    const tag=$('lhSavedTag'); if(tag) tag.textContent='Saved just now';
+    updatePreview();
+  }
+  async function testPrint(){
+    const r = await api('/api/settings/letterhead/test-pdf');
+    if(!r.ok){ toast('Test print failed: '+(r.data.error||r.status)); return; }
+    const bytes = Uint8Array.from(atob(r.data.pdf_base64), c=>c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
+    window.open(url, '_blank');
+    toast('Test print opened — reserved top area stays blank.');
+  }
+  async function resetLetterhead(){
+    const r = await api('/api/settings/letterhead/reset', {method:'POST', body:{}});
+    if(!r.ok){ toast('Reset failed'); return; }
+    const m = r.data.letterhead || {};
+    lhIds.forEach(id=>{ const k=id.slice(2).toLowerCase(); if(m[k]!=null) $(id).value=m[k]; });
+    updatePreview();
+    toast('Margins reset to defaults.');
+  }
+
+  /* ================= Admin & Rates ================= */
+  async function refreshAdmin(){
+    const r = await api('/api/admin/status');
+    if(!r.ok) return;
+    const set = r.data.pin_set, active = r.data.admin_active;
+    const pinTag=$('adminPinTag'), pinLine=$('adminPinLine'), stTag=$('adminStatusTag');
+    if(pinTag){ pinTag.textContent = set?'PIN created':'No PIN set'; pinTag.className = 'tag '+(set?'green':'gold'); }
+    if(pinLine){ pinLine.textContent = set ? 'Owner PIN stored as a salted hash only (never displayed)' : 'Create your private PIN — no default PIN exists'; }
+    if(stTag){ stTag.textContent = active?'Admin Mode active':'Admin locked'; stTag.className='tag '+(active?'green':''); }
+    if(!active) adminToken = null;
+  }
+  async function adminSetup(){
+    const pin=$('adminSetupPin').value, confirm=$('adminSetupConfirm').value;
+    const r = await api('/api/admin/setup', {method:'POST', body:{pin, confirm_pin:confirm}});
+    if(!r.ok){ toast('Setup failed: '+(r.data.error||r.status)); return; }
+    $('adminSetupPin').value=''; $('adminSetupConfirm').value='';
+    toast('Admin PIN created — enable Admin Mode to edit master rates.');
+    refreshAdmin();
+  }
+  async function adminEnable(){
+    const pin=$('adminEnablePin').value;
+    const r = await api('/api/admin/enable', {method:'POST', body:{pin}});
+    if(!r.ok){ toast('Enable failed: '+(r.data.error||r.status)); return; }
+    adminToken = r.data.token;
+    $('adminEnablePin').value='';
+    toast('Admin Mode enabled for this session only.');
+    refreshAdmin(); loadOverrides();
+  }
+  async function adminLock(){
+    const r = await api('/api/admin/lock', {method:'POST', body:{}});
+    adminToken = null;
+    toast(r.ok?'Admin Mode locked.':'Lock failed.');
+    refreshAdmin(); loadOverrides();
+  }
+  async function adminChangePin(){
+    const r = await api('/api/admin/pin/change', {method:'POST', body:{
+      current_pin:$('adminCurrentPin').value,
+      new_pin:$('adminNewPin').value,
+      confirm_new_pin:$('adminNewConfirm').value}});
+    if(!r.ok){ toast('Change failed: '+(r.data.error||r.status)); return; }
+    $('adminCurrentPin').value=''; $('adminNewPin').value=''; $('adminNewConfirm').value='';
+    adminToken = null; /* changing the PIN locks every session */
+    toast('PIN changed — Admin Mode re-locked; enable again with the new PIN.');
+    refreshAdmin(); loadOverrides();
+  }
+
+  /* ---- Master Rate Overrides (admin-gated mutations) ---- */
+  function ovrRow(o){
+    const orig = o.original_rates
+      ? (o.original_rates.rates ? JSON.stringify(o.original_rates.rates) :
+         Object.entries(o.original_rates).filter(([k,v])=>v!=null).map(([k,v])=>k.replace('rate_','')+': '+v).join(' · '))
+      : '— (no catalogue original)';
+    const lock = o.status==='approved' ? 'locked' : 'unlocked';
+    const acts = [];
+    if(adminToken && o.status==='pending'){
+      acts.push('<button class="btn small" data-ovr-approve="'+esc(o.override_id)+'">Approve</button>');
+      acts.push('<button class="btn small" data-ovr-edit="'+esc(o.override_id)+'">Edit</button>');
+    }
+    if(adminToken && o.status!=='revoked'){
+      acts.push('<button class="btn small" data-ovr-revoke="'+esc(o.override_id)+'">Revoke</button>');
+    }
+    return '<tr><td>'+esc(o.scheme)+'</td><td class="mono">'+esc(o.code)+'</td><td>'+esc(o.description||'—')+'</td>'+
+      '<td class="mono">'+esc(orig)+'</td><td class="mono">'+esc(o.override_rate)+'</td><td>'+esc(o.reason)+'</td>'+
+      '<td>'+esc(o.status)+'</td><td>'+esc(o.approval_date||'—')+'</td><td>'+esc(lock)+'</td>'+
+      '<td><div style="display:flex;gap:4px;flex-wrap:wrap">'+acts.join('')+'</div></td></tr>';
+  }
+  async function loadOverrides(){
+    const scheme = $('ovrScheme') ? $('ovrScheme').value : 'cghs';
+    const q = $('ovrSearch') ? $('ovrSearch').value : '';
+    const r = await api('/api/rate-overrides?scheme='+encodeURIComponent(scheme)+'&q='+encodeURIComponent(q));
+    const body=$('ovrRows'); if(!body) return;
+    if(!r.ok){ body.innerHTML='<tr><td class="empty-cell" colspan="10">'+esc(r.data.error||'failed')+'</td></tr>'; return; }
+    const rows = r.data.overrides||[];
+    const cnt=$('ovrCount'); if(cnt) cnt.textContent = rows.length+' override(s)';
+    body.innerHTML = rows.length ? rows.map(ovrRow).join('')
+      : '<tr><td class="empty-cell" colspan="10">No overrides for this scheme yet.</td></tr>';
+  }
+  async function ovrAdd(){
+    if(!adminToken){ toast('Admin Mode required to add an override.'); return; }
+    const r = await api('/api/rate-overrides/add', {method:'POST', body:{
+      scheme:$('ovrScheme').value, code:$('ovrCode').value,
+      override_rate:$('ovrRate').value, reason:$('ovrReason').value}});
+    if(!r.ok){ toast('Add failed: '+(r.data.error||r.status)); return; }
+    $('ovrCode').value=''; $('ovrRate').value=''; $('ovrReason').value='';
+    toast('Override added as PENDING — approve it to lock it in.');
+    loadOverrides();
+  }
+  async function ovrAct(id, action){
+    if(!adminToken){ toast('Admin Mode required.'); return; }
+    let body = {scheme:$('ovrScheme').value, override_id:id};
+    if(action==='revoke'){
+      const reason = prompt('Reason to revoke this override:');
+      if(!reason) return;
+      body.reason = reason;
+    }
+    if(action==='approve' || action==='revoke'){
+      const r = await api('/api/rate-overrides/'+action, {method:'POST', body});
+      if(!r.ok){ toast(action+' failed: '+(r.data.error||r.status)); return; }
+      toast('Override '+action+'d.'); loadOverrides();
+    }
+  }
+  async function ovrEdit(id){
+    if(!adminToken){ toast('Admin Mode required.'); return; }
+    const rate = prompt('New override rate (original catalogue value stays preserved):');
+    if(rate==null) return;
+    const reason = prompt('Reason for the edit:');
+    if(!reason) return;
+    const r = await api('/api/rate-overrides/update', {method:'POST', body:{
+      scheme:$('ovrScheme').value, override_id:id, override_rate:rate, reason}});
+    if(!r.ok){ toast('Edit failed: '+(r.data.error||r.status)); return; }
+    toast('Override updated (pending).'); loadOverrides();
+  }
+
+  /* ================= Local Rates ================= */
+  async function loadLocalRates(){
+    const scheme = $('lrScheme') ? $('lrScheme').value : 'cghs';
+    const q = $('lrSearch') ? $('lrSearch').value : '';
+    const r = await api('/api/local-rates?scheme='+encodeURIComponent(scheme)+'&q='+encodeURIComponent(q));
+    const body=$('lrRows'); if(!body) return;
+    if(!r.ok){ body.innerHTML='<tr><td class="empty-cell" colspan="6">'+esc(r.data.error||'failed')+'</td></tr>'; return; }
+    const rows = r.data.entries||[];
+    const cnt=$('lrCount'); if(cnt) cnt.textContent = rows.length+' code(s)';
+    body.innerHTML = rows.length ? rows.map(e=>{
+      const status = e.status==='active' ? 'active' : 'INACTIVE';
+      const type = e.rate_type==='pass_through' ? 'PASS-THROUGH (source preserved)' : 'FIXED (qty × rate)';
+      return '<tr><td class="mono">'+esc(e.code)+'</td><td>'+esc(e.description)+'</td><td class="mono">'+esc(e.rate)+'</td>'+
+        '<td>'+esc(type)+' · '+esc(status)+'</td>'+
+        '<td><button class="btn small" data-lr-edit="'+esc(e.code)+'">Edit</button></td>'+
+        '<td>'+(e.status==='active'
+          ? '<button class="btn small" data-lr-deact="'+esc(e.code)+'">Deactivate</button>'
+          : '<button class="btn small" data-lr-react="'+esc(e.code)+'">Reactivate</button>')+'</td></tr>';
+    }).join('') : '<tr><td class="empty-cell" colspan="6">No local codes yet — this code book starts empty.</td></tr>';
+  }
+  async function lrAdd(){
+    const r = await api('/api/local-rates/add', {method:'POST', body:{
+      scheme:$('lrScheme').value, code:$('lrCode').value,
+      description:$('lrDesc').value, rate:$('lrRate').value,
+      reason:'added from Settings'}});
+    if(!r.ok){ toast('Add failed: '+(r.data.error||r.status)); return; }
+    $('lrCode').value=''; $('lrDesc').value=''; $('lrRate').value='';
+    toast('Local code added ('+r.data.entry.rate_type+').');
+    loadLocalRates();
+  }
+  async function lrEdit(code){
+    const entry = (await api('/api/local-rates?scheme='+encodeURIComponent($('lrScheme').value)))
+      .data.entries.find(e=>e.code===code);
+    if(!entry) return;
+    const rate = prompt('New rate for '+code+' (0 = pass-through):', entry.rate);
+    if(rate==null) return;
+    const desc = prompt('New description for '+code+':', entry.description);
+    if(desc==null) return;
+    const reason = prompt('Reason for this edit:');
+    if(!reason) return;
+    const r = await api('/api/local-rates/update', {method:'POST', body:{
+      scheme:$('lrScheme').value, code, description:desc, rate, reason}});
+    if(!r.ok){ toast('Edit failed: '+(r.data.error||r.status)); return; }
+    toast('Local code updated — change history recorded.');
+    loadLocalRates();
+  }
+  async function lrDeactivate(code, activate){
+    if(!activate){
+      if(!confirm('Deactivate local code '+code+'? Its history is kept and the source rates stay untouched.')) return;
+    } else {
+      if(!confirm('Reactivate local code '+code+'?')) return;
+    }
+    const r = await api('/api/local-rates/deactivate', {method:'POST', body:{
+      scheme:$('lrScheme').value, code, confirm:true, activate:!!activate,
+      reason: activate ? 'reactivated from Settings' : 'deactivated from Settings'}});
+    if(!r.ok){ toast((activate?'Reactivate':'Deactivate')+' failed: '+(r.data.error||r.status)); return; }
+    toast(activate?'Local code reactivated.':'Local code deactivated (confirmation recorded).');
+    loadLocalRates();
+  }
+
+  /* ================= Railway workflow (Section D) ================= */
+  function renderRwWorkflow(){
+    const G = window.GCSX || {}; const rw = G.rwState;
+    if(!rw) return;
+    const man = rw.manualItems||[], cor = rw.corrections||[], vo = rw.voids||[];
+    const cnt=$('rwManualCount'); if(cnt) cnt.textContent = man.length+' item(s)';
+    const body=$('rwManualRows');
+    if(body){
+      body.innerHTML = man.length ? man.map(m=>
+        '<tr><td class="mono">'+esc(m.code)+'</td><td>'+esc(m.description)+'</td><td>'+esc(m.department)+'</td>'+
+        '<td>'+esc(m.payer_category)+'</td><td class="mono">'+esc(m.qty)+'</td><td>'+esc(m.unit)+'</td>'+
+        '<td class="mono">'+esc(m.rate)+'</td><td class="mono">'+esc(m.amount)+'</td>'+
+        '<td>'+(m.approval==='approved'?'<span class="tag green">approved</span>':'<span class="tag gold">pending</span>')+'</td>'+
+        '<td>'+esc(m.reason)+'</td></tr>').join('')
+        : '<tr><td class="empty-cell" colspan="10">No manual items yet.</td></tr>';
+    }
+    const cc=$('rwCorrCount'); if(cc) cc.textContent = (cor.length+vo.length)+' record(s)';
+    const hist=$('rwCorrHistory');
+    if(hist){
+      const parts = [];
+      cor.forEach(c=>{
+        const ch = Object.entries(c.changes||{}).map(([f,v])=>
+          esc(f)+': “'+esc(v.original)+'” → “'+esc(v.new)+'”').join(', ');
+        parts.push('<div class="corr">Correction sl='+esc(c.sl_no)+' ('+esc(c.department)+'): '+ch+
+          ' · reason: '+esc(c.reason)+' · by '+esc(c.user)+' · '+esc(c.at)+' — original extraction value retained</div>');
+      });
+      vo.forEach(v=>{
+        parts.push('<div class="corr">Void sl='+esc(v.sl_no)+' '+esc(v.item_name)+' ('+esc(v.department)+
+          '): reason '+esc(v.reason)+' · by '+esc(v.user)+' · '+esc(v.at)+' — row kept as evidence</div>');
+      });
+      hist.innerHTML = parts.length ? parts.join('')
+        : 'No corrections or voids yet — extracted rows stay untouched until you correct or void one with a reason (original values are always preserved).';
+    }
+    const rwv=$('rwConsolidatedTotal');
+    if(rwv && man.length===0 && cor.length===0 && vo.length===0) rwv.textContent='—';
+  }
+
+  function openCorrectionForm(di, ii){
+    const G = window.GCSX || {};
+    const st = G.claimState && G.claimState['railway'];
+    if(!st || !st.data){ toast('Upload the hospital PDF first.'); return; }
+    const dept = (st.data.departments||[])[di];
+    const item = dept && (dept.items||[])[ii];
+    if(!item){ toast('Row not found.'); return; }
+    let form = $('rwCorrForm');
+    if(form) form.remove();
+    form = document.createElement('div');
+    form.id='rwCorrForm';
+    form.style.cssText='border:1px solid var(--line);border-radius:10px;padding:12px;margin:9px 0';
+    const f = (id,label,val)=>'<div class="field"><label>'+label+'</label><input id="'+id+'" value="'+esc(val==null?'':val)+'"></div>';
+    form.innerHTML =
+      '<div class="section-toolbar" style="margin-bottom:7px"><strong style="font-size:10px">Correct extracted row — sl '+esc(item.sl_no||ii)+' ('+esc(dept.name)+')</strong><span class="tag gold">original kept</span></div>'+
+      '<div class="patient-grid">'+
+      f('rcCode','Code', item.service_code)+f('rcDesc','Description', item.item_name)+
+      f('rcQty','Qty', item.qty)+f('rcUnit','Unit', item.unit)+
+      f('rcRate','Rate', item.unit_rate)+f('rcAmount','Amount', item.amount)+
+      f('rcDept','Department (corrected)', dept.name)+f('rcPayer','Payer category', item.section)+
+      '</div>'+
+      '<div class="field" style="margin-top:8px"><label>Reason (required)</label><input id="rcReason" placeholder="Why this correction is approved"></div>'+
+      '<div class="btn-row" style="margin-top:9px"><button class="btn primary small" id="rcSave">Save correction</button><button class="btn small" id="rcCancel">Cancel</button></div>';
+    const anchor = $('rwCorrHistory');
+    anchor.parentNode.insertBefore(form, anchor);
+    $('rcCancel').addEventListener('click', ()=>form.remove());
+    $('rcSave').addEventListener('click', async ()=>{
+      const reason = $('rcReason').value.trim();
+      if(!reason){ toast('Reason is required for a correction.'); return; }
+      const map = {rcCode:['code',item.service_code], rcDesc:['description',item.item_name],
+        rcQty:['quantity',item.qty], rcUnit:['unit',item.unit], rcRate:['rate',item.unit_rate],
+        rcAmount:['amount',item.amount], rcDept:['department',dept.name], rcPayer:['payer_category',item.section]};
+      const changes = {};
+      Object.keys(map).forEach(id=>{
+        const [field, orig] = map[id];
+        const val = String($(id).value||'').trim();
+        if(val !== String(orig==null?'':orig)) changes[field]=val;
+      });
+      if(!Object.keys(changes).length){ toast('Nothing to correct.'); return; }
+      const r = await api('/api/railway/workflow/correction', {method:'POST', body:{
+        extraction: st.data, dept_index: di, item_index: ii, changes, reason}});
+      if(!r.ok){ toast('Correction rejected: '+(r.data.error||r.status)); return; }
+      rwStatePush('corrections', r.data.correction);
+      form.remove();
+      toast('Correction approved — original and corrected values both retained.');
+      renderRwWorkflow();
+    });
+  }
+
+  function rwStatePush(key, rec){
+    const rw = window.GCSX && window.GCSX.rwState;
+    if(!rw) return;
+    rw[key] = (rw[key]||[]).concat([rec]);
+  }
+
+  async function voidRow(di, ii){
+    const G = window.GCSX || {};
+    const st = G.claimState && G.claimState['railway'];
+    if(!st || !st.data){ toast('Upload the hospital PDF first.'); return; }
+    const reason = prompt('Reason to void this row (it stays in the extraction as evidence):');
+    if(!reason || !reason.trim()) return;
+    const r = await api('/api/railway/workflow/void', {method:'POST', body:{
+      extraction: st.data, dept_index: di, item_index: ii, reason: reason.trim()}});
+    if(!r.ok){ toast('Void rejected: '+(r.data.error||r.status)); return; }
+    rwStatePush('voids', r.data.void);
+    toast('Row voided with reason — not deleted.');
+    renderRwWorkflow();
+  }
+
+  async function addManualItem(){
+    const item = {
+      code:$('rwMiCode').value.trim(), description:$('rwMiDesc').value.trim(),
+      department:$('rwMiDept').value.trim(), payer_category:$('rwMiPayer').value,
+      qty:$('rwMiQty').value.trim(), unit:$('rwMiUnit').value.trim(),
+      rate:$('rwMiRate').value.trim(), amount:$('rwMiAmount').value.trim(),
+      reason:$('rwMiReason').value.trim(), approval:$('rwMiApproval').value,
+      save_to_list:$('rwMiSaveList').value==='yes'
+    };
+    const missing = ['code','description','department','qty','unit','rate','amount','reason']
+      .filter(k=>!item[k]);
+    if(missing.length){ toast('Missing: '+missing.join(', ')); return; }
+    /* server-side validation through the custom-code route when saving to
+       the list; otherwise the record travels with the claim save */
+    if(item.save_to_list){
+      const r = await api('/api/railway/custom-codes/add', {method:'POST', body:item});
+      if(!r.ok){ toast('Custom code rejected: '+(r.data.error||r.status)); return; }
+      toast('Saved to the Railway Custom Codes list.');
+    }
+    rwStatePush('manualItems', item);
+    ['rwMiCode','rwMiDesc','rwMiDept','rwMiQty','rwMiUnit','rwMiRate','rwMiAmount','rwMiReason']
+      .forEach(id=>{ $(id).value=''; });
+    $('rwAddItemForm').hidden = true;
+    renderRwWorkflow();
+  }
+
+  async function generateFinalBill(){
+    const G = window.GCSX || {}; const rw = G.rwState;
+    const out = $('rwFinalBillOut');
+    if(!rw || !rw.claimId){ if(out) out.textContent='Save the draft first — the final bill builds from the saved claim.'; toast('Save the draft first.'); return; }
+    if(out) out.textContent='Generating…';
+    const r = await api('api/claims/railway/'+encodeURIComponent(rw.claimId)+'/pdf/final-railway', {method:'POST', body:{}});
+    if(!r.ok){
+      const blocking = (r.data.blocking||[]).map(b=>'· '+b.message).join('\n');
+      if(out) out.innerHTML = '<strong>Blocked:</strong><br>'+(blocking||esc(r.data.error||r.status));
+      toast('Final bill blocked — see reasons.');
+      return;
+    }
+    const t = r.data.totals||{};
+    const mt=$('rwConsolidatedTotal'); if(mt) mt.textContent = '₹'+(t.consolidated_total||'—');
+    if(out) out.innerHTML = '<strong>'+esc(r.data.label)+'</strong> · '+r.data.pages+' page(s) · consolidated total ₹'+esc(t.consolidated_total||'—')+
+      '<br><span class="helper">Not an official Railway submission format — internal consolidation from the hospital PDF source. Warnings: '+(r.data.warnings||[]).length+'</span>';
+    const bytes = Uint8Array.from(atob(r.data.pdf_base64), c=>c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
+    window.open(url, '_blank');
+    toast('Internal consolidated bill generated.');
+  }
+
+  /* ================= wiring ================= */
+  function wireSettings(){
+    const on=(id,ev,fn)=>{ const el=$(id); if(el) el.addEventListener(ev,fn); };
+    on('lhSaveBtn','click',saveLetterhead); on('lhTestBtn','click',testPrint);
+    on('lhResetBtn','click',resetLetterhead);
+    on('lhPresetStandard','click',()=>applyPreset('standard'));
+    on('lhPresetShort','click',()=>applyPreset('short'));
+    on('lhPresetPlain','click',()=>applyPreset('plain'));
+    lhIds.forEach(id=>on(id,'input',updatePreview));
+    on('adminSetupBtn','click',adminSetup); on('adminEnableBtn','click',adminEnable);
+    on('adminLockBtn','click',adminLock); on('adminChangePinBtn','click',adminChangePin);
+    on('ovrAddBtn','click',ovrAdd); on('ovrSearchBtn','click',loadOverrides);
+    on('ovrScheme','change',loadOverrides);
+    on('lrAddBtn','click',lrAdd); on('lrSearchBtn','click',loadLocalRates);
+    on('lrScheme','change',loadLocalRates);
+    const ovrBody=$('ovrRows');
+    if(ovrBody) ovrBody.addEventListener('click', e=>{
+      const b=e.target.closest('[data-ovr-approve],[data-ovr-revoke],[data-ovr-edit]');
+      if(!b) return;
+      if(b.hasAttribute('data-ovr-approve')) ovrAct(b.getAttribute('data-ovr-approve'),'approve');
+      else if(b.hasAttribute('data-ovr-revoke')) ovrAct(b.getAttribute('data-ovr-revoke'),'revoke');
+      else ovrEdit(b.getAttribute('data-ovr-edit'));
+    });
+    const lrBody=$('lrRows');
+    if(lrBody) lrBody.addEventListener('click', e=>{
+      const b=e.target.closest('[data-lr-edit],[data-lr-deact],[data-lr-react]');
+      if(!b) return;
+      if(b.hasAttribute('data-lr-edit')) lrEdit(b.getAttribute('data-lr-edit'));
+      else if(b.hasAttribute('data-lr-deact')) lrDeactivate(b.getAttribute('data-lr-deact'), false);
+      else lrDeactivate(b.getAttribute('data-lr-react'), true);
+    });
+  }
+  function wireRailway(){
+    const on=(id,ev,fn)=>{ const el=$(id); if(el) el.addEventListener(ev,fn); };
+    on('rwAddItemBtn','click',()=>{ const f=$('rwAddItemForm'); if(f) f.hidden=!f.hidden; });
+    on('rwMiCancel','click',()=>{ const f=$('rwAddItemForm'); if(f) f.hidden=true; });
+    on('rwMiSubmit','click',addManualItem);
+    on('rwRefreshWorkflow','click',renderRwWorkflow);
+    on('rwFinalBillBtn','click',generateFinalBill);
+    const rows=$('rwDeptRows');
+    if(rows) rows.addEventListener('click', e=>{
+      const c=e.target.closest('[data-rw-correct]');
+      if(c){ openCorrectionForm(parseInt(c.getAttribute('data-di'),10), parseInt(c.getAttribute('data-ii'),10)); return; }
+      const v=e.target.closest('[data-rw-void]');
+      if(v){ voidRow(parseInt(v.getAttribute('data-di'),10), parseInt(v.getAttribute('data-ii'),10)); }
+    });
+    renderRwWorkflow();
+  }
+  async function refreshSettings(){
+    await Promise.all([refreshAdmin(), loadLetterhead(), loadOverrides(), loadLocalRates()]);
+  }
+  document.querySelectorAll('[data-page]').forEach(btn=>btn.addEventListener('click',()=>{
+    if(btn.getAttribute('data-page')==='settings') refreshSettings();
+  }));
+  wireSettings();
+  wireRailway();
+  window.GCSX = window.GCSX || {};
+  window.GCSX.renderRwWorkflow = renderRwWorkflow;
+  window.GCSX.refreshSettings = refreshSettings;
+})();
 </script>
 </body>
 </html>

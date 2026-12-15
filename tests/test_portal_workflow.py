@@ -389,7 +389,10 @@ def test_cghs_and_railway_claims_isolated(client):
     rail_claim = load_claim(client, rail_id, scheme="railway")
     assert rail_claim["scheme"] == "railway"
     assert rail_claim["patient"]["patient_name"] == "RAILWAY ONLY"
-    assert rail_claim["portal_paste"]["raw_text"] == "RAILWAY PORTAL TEXT"
+    # Phase 9.5 Section D: Railway has no portal-paste step — any
+    # portal_raw sent for a Railway claim is ignored (CGHS above is
+    # unchanged and still stores its paste byte-exact).
+    assert rail_claim["portal_paste"] is None
     assert rail_claim["extraction"] is None
     # CGHS draft unchanged and still listed only under cghs
     cghs_ids = [c["claim_id"] for c in client.get("/api/claims?scheme=cghs").get_json()["claims"]]

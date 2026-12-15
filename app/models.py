@@ -375,6 +375,13 @@ class ClaimDocument:
     # date, preview summary). Server-stamped via the import endpoint;
     # travels with the draft like rate_mappings.
     crosswalk_imports: list = field(default_factory=list)   # list[dict]
+    # Phase 9.5 (Railway only — rejected for CGHS at save time):
+    # manual items ("Add New Item / Code"), approved row corrections
+    # (original + corrected values, never overwriting extraction) and
+    # safe voids (reason + user + timestamp; rows are never deleted).
+    railway_manual_items: list = field(default_factory=list)  # list[dict]
+    railway_corrections: list = field(default_factory=list)   # list[dict]
+    railway_voids: list = field(default_factory=list)         # list[dict]
 
     def touch(self) -> None:
         self.updated_at = _now_iso()

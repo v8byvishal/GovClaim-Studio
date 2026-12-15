@@ -113,8 +113,12 @@ def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
     if not isinstance(patient, dict):
         raise ValueError("patient must be an object")
     allowed_patient = set(PatientAdmissionDetails.__dataclass_fields__)
+    # scalars are string-coerced; structured evidence travels as-is
+    # (a re-save of a loaded claim must not turn evidence dicts into
+    # their str() representation)
     claim.patient = PatientAdmissionDetails(
-        **{k: str(v) for k, v in patient.items() if k in allowed_patient}
+        **{k: (v if isinstance(v, (dict, list)) else str(v))
+           for k, v in patient.items() if k in allowed_patient}
     )
 
     bill = payload.get("bill") or {}
@@ -139,34 +143,29 @@ def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
     claim.finance = FinancialSummary(**fin_kwargs)
 
     raw_portal = payload.get("portal_raw")
-    if raw_portal:
+    # Phase 9.5 Section D: the Railway workflow has NO portal-paste
+    # step. Any portal_raw sent for a Railway claim is ignored — the
+    # CGHS parser is never invoked for Railway, no PortalClaimPaste is
+    # created, and draft review never requires portal text. CGHS keeps
+    # its exact byte-exact capture + conservative parse (unchanged).
+    if raw_portal and scheme == "cghs":
         if not isinstance(raw_portal, str):
             raise ValueError("portal_raw must be a string")
-        if scheme == "railway":
-            # Phase 7: no Railway portal sample exists — raw capture only.
-            # The CGHS parser must NEVER run on Railway text; field
-            # mappings stay awaiting_sample instead of being invented.
-            claim.portal_paste = PortalClaimPaste(
-                scheme="railway", raw_text=raw_portal,
-                parse_status="awaiting_sample",
-                mapping_status="awaiting_sample",
-            )
-        else:
-            # Exact raw retention — never trimmed or rewritten. The parse is
-            # performed server-side with the same conservative parser the
-            # preview endpoint uses (Phase 3).
-            from .portal import apply_portal_corrections, parse_portal
-            parsed = parse_portal(raw_portal)
-            portal_corrections = payload.get("portal_corrections")
-            if portal_corrections is not None:
-                if not isinstance(portal_corrections, list):
-                    raise ValueError("portal_corrections must be a list")
-                parsed = apply_portal_corrections(
-                    parsed,
-                    [c for c in portal_corrections if isinstance(c, dict)])
-            claim.portal_paste = PortalClaimPaste(
-                scheme=scheme, raw_text=raw_portal, **parsed
-            )
+        # Exact raw retention — never trimmed or rewritten. The parse is
+        # performed server-side with the same conservative parser the
+        # preview endpoint uses (Phase 3).
+        from .portal import apply_portal_corrections, parse_portal
+        parsed = parse_portal(raw_portal)
+        portal_corrections = payload.get("portal_corrections")
+        if portal_corrections is not None:
+            if not isinstance(portal_corrections, list):
+                raise ValueError("portal_corrections must be a list")
+            parsed = apply_portal_corrections(
+                parsed,
+                [c for c in portal_corrections if isinstance(c, dict)])
+        claim.portal_paste = PortalClaimPaste(
+            scheme=scheme, raw_text=raw_portal, **parsed
+        )
 
     extraction = payload.get("extraction")
     if extraction is not None:
@@ -229,6 +228,23 @@ def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
             raise ValueError("crosswalk imports are CGHS-only")
         claim.crosswalk_imports = [dict(x) for x in crosswalk_imports
                                    if isinstance(x, dict)]
+
+    # Phase 9.5 Section D: manual Railway items, approved row
+    # corrections and safe voids travel with the Railway draft. They are
+    # strictly Railway-only — a CGHS claim can never carry them.
+    for key, attr in (("railway_manual_items", "railway_manual_items"),
+                      ("railway_corrections", "railway_corrections"),
+                      ("railway_voids", "railway_voids")):
+        value = payload.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, list):
+            raise ValueError(f"{key} must be a list")
+        if scheme != "railway":
+            raise ValueError(
+                f"{key} is Railway-only and can never be attached to a "
+                "CGHS claim")
+        setattr(claim, attr, [dict(x) for x in value if isinstance(x, dict)])
 
     # Phase 3: flag portal-vs-hospital mismatches (both sources preserved).
     from .portal import detect_conflicts
@@ -311,6 +327,56 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, 400)
             return
+        if route == "/api/settings":
+            from .settings import (DEFAULT_LETTERHEAD, PRESETS,
+                                   load_letterhead)
+            self._send_json({
+                "letterhead": load_letterhead(),
+                "defaults": dict(DEFAULT_LETTERHEAD),
+                "presets": PRESETS,
+            })
+            return
+        if route == "/api/settings/letterhead/test-pdf":
+            self._handle_letterhead_test_pdf()
+            return
+        if route == "/api/admin/status":
+            self._handle_admin_status()
+            return
+        if route == "/api/rate-overrides":
+            query = parse_qs(parsed.query)
+            scheme = (query.get("scheme") or ["cghs"])[0]
+            q = (query.get("q") or [""])[0]
+            from .overrides import list_overrides
+            try:
+                rows = list_overrides(scheme, q)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, 400)
+                return
+            from .admin import session_active, timeout_seconds
+            self._send_json({
+                "scheme": scheme,
+                "overrides": rows,
+                "admin_active": session_active(
+                    self.headers.get("X-Admin-Token")),
+                "timeout_seconds": timeout_seconds(),
+            })
+            return
+        if route == "/api/local-rates":
+            query = parse_qs(parsed.query)
+            scheme = (query.get("scheme") or ["cghs"])[0]
+            q = (query.get("q") or [""])[0]
+            from .local_rates import list_entries
+            try:
+                rows = list_entries(scheme, q)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, 400)
+                return
+            self._send_json({"scheme": scheme, "entries": rows})
+            return
+        if route == "/api/railway/custom-codes":
+            from .railway_workflow import list_custom_codes
+            self._send_json({"codes": list_custom_codes()})
+            return
         if route.startswith("/api/claims/"):
             parts = route.split("/")  # ['', 'api', 'claims', scheme, id]
             if len(parts) == 5:
@@ -354,11 +420,65 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/catalogue/railway/export":
             self._handle_railway_catalogue_export()
             return
+        if route == "/api/settings/letterhead":
+            self._handle_letterhead_save()
+            return
+        if route == "/api/settings/letterhead/reset":
+            self._handle_letterhead_reset()
+            return
+        if route == "/api/admin/setup":
+            self._handle_admin_setup()
+            return
+        if route == "/api/admin/enable":
+            self._handle_admin_enable()
+            return
+        if route == "/api/admin/lock":
+            self._handle_admin_lock()
+            return
+        if route == "/api/admin/pin/change":
+            self._handle_admin_pin_change()
+            return
+        if route == "/api/rate-overrides/add":
+            self._handle_override_add()
+            return
+        if route == "/api/rate-overrides/update":
+            self._handle_override_update()
+            return
+        if route == "/api/rate-overrides/approve":
+            self._handle_override_approve()
+            return
+        if route == "/api/rate-overrides/revoke":
+            self._handle_override_revoke()
+            return
+        if route == "/api/local-rates/add":
+            self._handle_local_rate_add()
+            return
+        if route == "/api/local-rates/update":
+            self._handle_local_rate_update()
+            return
+        if route == "/api/local-rates/deactivate":
+            self._handle_local_rate_deactivate()
+            return
+        if route == "/api/railway/custom-codes/add":
+            self._handle_custom_code_add()
+            return
+        if route == "/api/railway/workflow/correction":
+            self._handle_railway_correction()
+            return
+        if route == "/api/railway/workflow/void":
+            self._handle_railway_void()
+            return
         if route == "/api/claims":
             self._handle_claim_save()
             return
         if route.startswith("/api/claims/"):
             parts = route.split("/")  # ['', 'api', 'claims', scheme, id, …]
+            if (len(parts) == 7 and parts[5] == "pdf"
+                    and parts[6] == "final-railway"):
+                # Phase 9.5 Section D: internal final Railway bill —
+                # built from the hospital PDF source, no portal paste.
+                self._handle_final_railway_pdf(parts[3], parts[4])
+                return
             if len(parts) == 6 and parts[5] == "duplicates":
                 self._handle_claim_duplicates(parts[3], parts[4])
                 return
@@ -465,7 +585,11 @@ class Handler(BaseHTTPRequestHandler):
                 }, 409)
                 return
             mode = "finalize" if finalize else "preview"
-            data, pages = build_claim_pdf(payload, prepared, mode=mode)
+            # Phase 9.5: saved Letterhead & Print settings apply to the
+            # CGHS/Railway draft PDFs on every page.
+            from .settings import load_letterhead
+            data, pages = build_claim_pdf(payload, prepared, mode=mode,
+                                          margins=load_letterhead())
             meta = document_meta(payload, mode)
             self._send_json({
                 "finalized": bool(finalize),
@@ -1359,6 +1483,416 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, 400)
         except Exception as exc:  # honest failure, never a fake success
             self._send_json({"error": f"extraction failed: {exc}"}, 500)
+
+
+    # ------------------------------------------------------------------
+    # Phase 9.5 — Settings / Admin & Rates / Local Rates / final Railway
+    # ------------------------------------------------------------------
+    def _read_body_json(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > 5_000_000:
+            raise ValueError("missing or oversized body")
+        payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("body must be a JSON object")
+        return payload
+
+    def _require_admin(self):
+        """Admin Mode gate for every rate-editing action. Returns the
+        session token, or None after sending a 403 (normal mode keeps
+        master rate editing LOCKED)."""
+        from .admin import session_active
+        token = self.headers.get("X-Admin-Token")
+        if not session_active(token):
+            self._send_json({
+                "error": "admin_required",
+                "message": ("Admin Mode is disabled — master rate "
+                            "editing is locked. Enable Admin Mode with "
+                            "your private PIN first."),
+            }, 403)
+            return None
+        return token
+
+    # -- Letterhead & Print settings -------------------------------------
+    def _handle_letterhead_save(self) -> None:
+        from .settings import LetterheadError, save_letterhead
+        try:
+            payload = self._read_body_json()
+            margins = payload.get("letterhead", payload)
+            saved = save_letterhead(margins)
+            self._send_json({"saved": True, "letterhead": saved})
+        except LetterheadError as exc:
+            self._send_json({"saved": False, "error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"saved": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"saved": False,
+                             "error": f"save failed: {exc}"}, 500)
+
+    def _handle_letterhead_reset(self) -> None:
+        from .settings import reset_letterhead
+        try:
+            saved = reset_letterhead()
+            self._send_json({"reset": True, "letterhead": saved})
+        except Exception as exc:
+            self._send_json({"reset": False,
+                             "error": f"reset failed: {exc}"}, 500)
+
+    def _handle_letterhead_test_pdf(self) -> None:
+        import base64
+        from .pdfgen import build_letterhead_test_pdf
+        from .settings import load_letterhead
+        try:
+            data, pages = build_letterhead_test_pdf(load_letterhead())
+            self._send_json({
+                "pdf_base64": base64.b64encode(data).decode("ascii"),
+                "filename": "letterhead_test_print.pdf",
+                "pages": pages,
+            })
+        except Exception as exc:
+            self._send_json({"error": f"test print failed: {exc}"}, 500)
+
+    # -- Admin & Rates ----------------------------------------------------
+    def _handle_admin_status(self) -> None:
+        from .admin import pin_is_set, session_active, timeout_seconds
+        token = self.headers.get("X-Admin-Token")
+        self._send_json({
+            "pin_set": pin_is_set(),
+            "admin_active": session_active(token),
+            "timeout_seconds": timeout_seconds(),
+            # No default PIN exists — the owner creates the first one.
+            "default_pin": None,
+        })
+
+    def _handle_admin_setup(self) -> None:
+        from .admin import AdminError, setup_pin
+        try:
+            payload = self._read_body_json()
+            result = setup_pin(payload.get("pin"),
+                              payload.get("confirm_pin"))
+            self._send_json({"setup": True, **result})
+        except AdminError as exc:
+            self._send_json({"setup": False, "error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"setup": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"setup": False,
+                             "error": f"setup failed: {exc}"}, 500)
+
+    def _handle_admin_enable(self) -> None:
+        from .admin import AdminAuthError, AdminError, enable_session
+        try:
+            payload = self._read_body_json()
+            result = enable_session(payload.get("pin"))
+            self._send_json(result)
+        except AdminAuthError as exc:
+            self._send_json({"error": str(exc)}, 403)
+        except AdminError as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"error": f"enable failed: {exc}"}, 500)
+
+    def _handle_admin_lock(self) -> None:
+        from .admin import lock_session
+        token = self.headers.get("X-Admin-Token")
+        locked = lock_session(token)
+        self._send_json({"locked": locked, "admin_active": False})
+
+    def _handle_admin_pin_change(self) -> None:
+        from .admin import (AdminAuthError, AdminError, change_pin,
+                            session_active)
+        token = self.headers.get("X-Admin-Token")
+        if not session_active(token):
+            self._send_json({
+                "error": "admin_required",
+                "message": "enable Admin Mode before changing the PIN",
+            }, 403)
+            return
+        try:
+            payload = self._read_body_json()
+            result = change_pin(payload.get("current_pin"),
+                                payload.get("new_pin"),
+                                payload.get("confirm_new_pin"))
+            self._send_json(result)
+        except AdminAuthError as exc:
+            self._send_json({"error": str(exc)}, 403)
+        except AdminError as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"error": f"change failed: {exc}"}, 500)
+
+    # -- Master Rate Overrides (admin-gated) ------------------------------
+    def _handle_override_add(self) -> None:
+        if self._require_admin() is None:
+            return
+        from .overrides import OverrideError, add_override
+        try:
+            payload = self._read_body_json()
+            rec = add_override(payload.get("scheme") or "cghs",
+                               payload.get("code"),
+                               payload.get("override_rate"),
+                               payload.get("reason"))
+            self._send_json({"created": True, "override": rec}, 201)
+        except OverrideError as exc:
+            self._send_json({"created": False, "error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"created": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"created": False,
+                             "error": f"create failed: {exc}"}, 500)
+
+    def _handle_override_update(self) -> None:
+        if self._require_admin() is None:
+            return
+        from .overrides import OverrideError, edit_override
+        try:
+            payload = self._read_body_json()
+            rec = edit_override(
+                payload.get("scheme") or "cghs",
+                payload.get("override_id"),
+                override_rate=payload.get("override_rate"),
+                reason=payload.get("reason"))
+            self._send_json({"updated": True, "override": rec})
+        except OverrideError as exc:
+            self._send_json({"updated": False, "error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"updated": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"updated": False,
+                             "error": f"update failed: {exc}"}, 500)
+
+    def _handle_override_approve(self) -> None:
+        if self._require_admin() is None:
+            return
+        from .overrides import OverrideError, approve_override
+        try:
+            payload = self._read_body_json()
+            rec = approve_override(payload.get("scheme") or "cghs",
+                                   payload.get("override_id"))
+            self._send_json({"approved": True, "override": rec})
+        except OverrideError as exc:
+            self._send_json({"approved": False, "error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"approved": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"approved": False,
+                             "error": f"approve failed: {exc}"}, 500)
+
+    def _handle_override_revoke(self) -> None:
+        if self._require_admin() is None:
+            return
+        from .overrides import OverrideError, revoke_override
+        try:
+            payload = self._read_body_json()
+            rec = revoke_override(payload.get("scheme") or "cghs",
+                                  payload.get("override_id"),
+                                  payload.get("reason"))
+            self._send_json({"revoked": True, "override": rec})
+        except OverrideError as exc:
+            self._send_json({"revoked": False, "error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"revoked": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"revoked": False,
+                             "error": f"revoke failed: {exc}"}, 500)
+
+    # -- Local Rates ------------------------------------------------------
+    def _handle_local_rate_add(self) -> None:
+        from .local_rates import LocalRateError, add_entry
+        try:
+            payload = self._read_body_json()
+            rec = add_entry(payload.get("scheme") or "cghs",
+                            payload.get("code"),
+                            payload.get("description"),
+                            payload.get("rate"),
+                            reason=payload.get("reason") or "")
+            self._send_json({"created": True, "entry": rec}, 201)
+        except LocalRateError as exc:
+            self._send_json({"created": False, "error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"created": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"created": False,
+                             "error": f"create failed: {exc}"}, 500)
+
+    def _handle_local_rate_update(self) -> None:
+        from .local_rates import LocalRateError, edit_entry
+        try:
+            payload = self._read_body_json()
+            rec = edit_entry(payload.get("scheme") or "cghs",
+                             payload.get("code"),
+                             description=payload.get("description"),
+                             rate=payload.get("rate"),
+                             reason=payload.get("reason") or "")
+            self._send_json({"updated": True, "entry": rec})
+        except LocalRateError as exc:
+            self._send_json({"updated": False, "error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"updated": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"updated": False,
+                             "error": f"update failed: {exc}"}, 500)
+
+    def _handle_local_rate_deactivate(self) -> None:
+        from .local_rates import LocalRateError, set_active
+        try:
+            payload = self._read_body_json()
+            activate = payload.get("activate") is True
+            rec = set_active(payload.get("scheme") or "cghs",
+                             payload.get("code"),
+                             active=activate,
+                             confirm=payload.get("confirm") is True,
+                             reason=payload.get("reason") or "")
+            self._send_json({("activated" if activate else "deactivated"):
+                            True, "entry": rec})
+        except LocalRateError as exc:
+            self._send_json({"deactivated": False, "error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"deactivated": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"deactivated": False,
+                             "error": f"deactivate failed: {exc}"}, 500)
+
+    # -- Railway custom codes --------------------------------------------
+    def _handle_custom_code_add(self) -> None:
+        from .railway_workflow import (RailwayWorkflowError,
+                                       add_custom_code)
+        try:
+            payload = self._read_body_json()
+            rec = add_custom_code(payload)
+            self._send_json({"saved": True, "code": rec}, 201)
+        except RailwayWorkflowError as exc:
+            self._send_json({"saved": False, "error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"saved": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"saved": False,
+                             "error": f"save failed: {exc}"}, 500)
+
+    # -- Railway workflow records (validated server-side) ------------------
+    def _handle_railway_correction(self) -> None:
+        """Validate a row correction against the extraction snapshot and
+        return the audited record (original + approved corrected values,
+        reason, user, datetime). The extraction itself is never modified.
+        """
+        from .railway_workflow import (RailwayWorkflowError,
+                                       make_correction)
+        try:
+            payload = self._read_body_json()
+            extraction = payload.get("extraction")
+            if not isinstance(extraction, dict):
+                raise RailwayWorkflowError("extraction snapshot required")
+            rec = make_correction(
+                extraction,
+                int(payload.get("dept_index")),
+                int(payload.get("item_index")),
+                payload.get("changes") or {},
+                payload.get("reason") or "",
+                by=str(payload.get("user") or "user"))
+            self._send_json({"created": True, "correction": rec}, 201)
+        except RailwayWorkflowError as exc:
+            self._send_json({"created": False, "error": str(exc)}, 400)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_json({"created": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"created": False,
+                             "error": f"correction failed: {exc}"}, 500)
+
+    def _handle_railway_void(self) -> None:
+        """Safe void/cancel with a mandatory reason — the row stays in
+        the extraction as evidence and is only excluded from the
+        consolidated bill."""
+        from .railway_workflow import RailwayWorkflowError, make_void
+        try:
+            payload = self._read_body_json()
+            extraction = payload.get("extraction")
+            if not isinstance(extraction, dict):
+                raise RailwayWorkflowError("extraction snapshot required")
+            rec = make_void(
+                extraction,
+                int(payload.get("dept_index")),
+                int(payload.get("item_index")),
+                payload.get("reason") or "",
+                by=str(payload.get("user") or "user"))
+            self._send_json({"created": True, "void": rec}, 201)
+        except RailwayWorkflowError as exc:
+            self._send_json({"created": False, "error": str(exc)}, 400)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_json({"created": False, "error": str(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"created": False,
+                             "error": f"void failed: {exc}"}, 500)
+
+    # -- Final internal Railway bill --------------------------------------
+    def _handle_final_railway_pdf(self, scheme: str, claim_id: str) -> None:
+        """POST /api/claims/railway/<id>/pdf/final-railway
+
+        Builds FINAL — INTERNAL RAILWAY CONSOLIDATED BILL from the
+        hospital-PDF extraction + approved corrections + approved
+        merges + validated totals + approved custom/local code
+        decisions. No portal paste is read or required.
+        """
+        import base64
+
+        if scheme != "railway":
+            self._send_json({
+                "error": "the internal consolidated bill is Railway-only"
+            }, 400)
+            return
+        from .pdfgen import (FINAL_RAILWAY_LABEL,
+                             build_final_railway_pdf)
+        from .railway_workflow import (consolidate,
+                                       validate_final_railway)
+        from .settings import load_letterhead
+
+        try:
+            claim = self.ctx.store.load(scheme, claim_id)
+        except ClaimCipherError as exc:
+            self._send_json({"error": str(exc)}, 500)
+            return
+        except (ValueError, FileNotFoundError) as exc:
+            self._send_json({"error": str(exc)}, 404)
+            return
+
+        try:
+            payload = claim.to_dict()
+            consolidated = consolidate(payload)
+            validation = validate_final_railway(payload, consolidated)
+            if validation["blocking"]:
+                self._send_json({
+                    "generated": False,
+                    "error": (f"Final Railway bill blocked — "
+                              f"{len(validation['blocking'])} blocking "
+                              "reason(s)"),
+                    "blocking": validation["blocking"],
+                    "notices": validation["notices"],
+                    "warnings": validation["warnings"],
+                }, 409)
+                return
+            data, pages = build_final_railway_pdf(
+                payload, consolidated, validation,
+                margins=load_letterhead())
+            self._send_json({
+                "generated": True,
+                "label": FINAL_RAILWAY_LABEL,
+                "official_format": False,
+                "pdf_base64": base64.b64encode(data).decode("ascii"),
+                "filename": (f"railway_{claim_id}_"
+                             "internal_consolidated_bill.pdf"),
+                "pages": pages,
+                "totals": consolidated["totals"],
+                "counts": consolidated["counts"],
+                "notices": validation["notices"],
+                "warnings": validation["warnings"],
+                "blocking": [],
+            })
+        except Exception as exc:
+            self._send_json(
+                {"error": f"final Railway bill failed: {exc}"}, 500)
 
 
 def make_handler(ctx: AppContext):

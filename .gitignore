@@ -16,5 +16,9 @@ data/claims/*
 PROJECT_INPUT_AUDIT.md
 data/catalogue/railway_rates.json
 
+# Phase 9.5 — runtime JSON stores (admin PIN, letterhead settings,
+# rate overrides, local rates, Railway custom codes) are private state
+data/*.json
+
 # Phase 8 — generated sample draft PDFs and visual renders (workspace-only)
 output/

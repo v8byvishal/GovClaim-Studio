@@ -290,7 +290,9 @@ def test_railway_upload_extraction_and_finance(env):
 # 3 — portal paste: raw text preserved, CGHS parser never runs
 # ---------------------------------------------------------------------------
 
-def test_railway_portal_raw_text_preserved(env):
+def test_railway_portal_raw_is_ignored(env):
+    """Phase 9.5 Section D: the Railway flow has no portal paste —
+    portal_raw sent with a Railway claim is ignored, never stored."""
     raw = ("SYNTHETIC RAILWAY PORTAL PASTE - NOT A REAL PORTAL SAMPLE\n"
            f"{BILL_NUMBER} | 1,000.00 | SYNTHETIC ROW")
     ext = extract(env, "railway", build_railway_fixture_pdf())
@@ -302,14 +304,9 @@ def test_railway_portal_raw_text_preserved(env):
         "portal_raw": raw, "extraction": ext,
     })
     claim = load_claim(env, cid)
-    paste = claim["portal_paste"]
-    assert paste["scheme"] == "railway"
-    assert paste["raw_text"] == raw                    # byte-exact
-    assert paste["parse_status"] == "awaiting_sample"
-    assert paste["mapping_status"] == "awaiting_sample"
-    # the CGHS portal parser never ran on Railway text
-    assert paste.get("fields") in (None, [])
-    assert paste.get("rows") in (None, [])
+    assert claim["portal_paste"] is None               # never stored
+    # the hospital PDF extraction is the only source document
+    assert claim["extraction"]["stats"]["item_count"] >= 1
 
 
 # ---------------------------------------------------------------------------
@@ -469,8 +466,8 @@ def test_railway_save_server_restart_reopen(env):
     finally:
         env2.close()
 
-    # portal / extraction / corrections / finance all intact after restart
-    assert after["portal_paste"]["raw_text"] == raw
+    # no portal paste on Railway (Section D); everything else intact
+    assert after["portal_paste"] is None
     assert after["corrections"] == before["corrections"]
     assert after["extraction"]["totals"] == before["extraction"]["totals"]
     assert after["extraction"]["stats"] == before["extraction"]["stats"]
@@ -578,7 +575,7 @@ def test_cross_scheme_get_isolation_both_directions(env):
     cghs_claim = load_claim(env, cghs_id, scheme="cghs")
     rw_claim = load_claim(env, rw_id, scheme="railway")
     assert cghs_claim["portal_paste"]["scheme"] == "cghs"
-    assert rw_claim["portal_paste"]["scheme"] == "railway"
+    assert rw_claim["portal_paste"] is None            # railway: no paste
     assert "RAILWAY PORTAL" not in json.dumps(cghs_claim)
     assert "CGHS PORTAL" not in json.dumps(rw_claim)
 
