@@ -118,6 +118,7 @@ class PatientAdmissionDetails:
     sex: str = ""
     uhid: str = ""
     ip_number: str = ""
+    bpl: str = ""             # Phase 9.6: BPL status / number (if printed)
     doctor: str = ""
     speciality: str = ""
     ward_name: str = ""

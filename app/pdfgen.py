@@ -381,6 +381,9 @@ class _Doc(FPDF):
         self.ln(1.5)
         if self.mode == "final_railway":
             banner = "FINAL \u2014 INTERNAL RAILWAY CONSOLIDATED BILL"
+        elif self.mode == "standard_bill":
+            banner = ("STANDARD GOVERNMENT HOSPITAL BILL \u2014 INTERNAL "
+                      "(NOT AN OFFICIAL SUBMISSION)")
         elif self.mode == "test_print":
             banner = "LETTERHEAD TEST PRINT \u2014 NOT A CLAIM DOCUMENT"
         else:
@@ -1364,3 +1367,200 @@ def build_letterhead_test_pdf(margins: Optional[dict] = None,
                  ("Banner", "footer, inside bottom margin")], cols=2)
     data = pdf.output()
     return bytes(data), pdf.page
+
+
+# ---------------------------------------------------------------------------
+# Phase 9.6 — Standard Government Hospital Bill (Sections A–E)
+# ---------------------------------------------------------------------------
+STANDARD_BILL_TITLE = "STANDARD GOVERNMENT HOSPITAL BILL"
+
+
+def _render_standard_bill(bill: dict, generated_at: str,
+                          total_pages: Optional[int],
+                          margins: Optional[dict]) -> "_Doc":
+    claim = {"scheme": bill.get("scheme") or "cghs",
+             "claim_id": bill.get("claim_id") or ""}
+    pdf = _Doc(claim, "standard_bill", generated_at, total_pages,
+               margins=margins)
+    pdf.add_page()
+
+    # -- title + honesty banner ------------------------------------------
+    pdf.h1(STANDARD_BILL_TITLE)
+    pdf.set_font(FONT, "", 8)
+    pdf.set_text_color(90, 90, 100)
+    pdf.cell(0, 4,
+             f"Standardized internal copy of the hospital bill \u00b7 "
+             f"generated {generated_at} \u00b7 claim "
+             f"{bill.get('claim_id', '')}",
+             new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(1)
+    pdf.banner_box(bill.get("notice") or
+                   "Internal standardized bill \u2014 not an official "
+                   "submission template.")
+
+    # -- Section A --------------------------------------------------------
+    pdf.section("Section A \u2014 Patient and Admission Details")
+    rows = []
+    for r in bill.get("section_a") or []:
+        if r.get("corrected"):
+            status = "corrected"
+        elif not r.get("value"):
+            status = "missing \u2014 blank"
+        elif r.get("review"):
+            status = "review"
+        else:
+            status = "extracted"
+        rows.append([r.get("label"), r.get("value") or "\u2014",
+                     r.get("page") or "\u2014", status])
+    pdf.data_table(
+        ["Primary field", "Value", "Page", "Status"],
+        rows, widths=[54, 73, 14, 41],
+        aligns=("LEFT", "LEFT", "CENTER", "LEFT"))
+    pdf.note("Only the eleven primary fields are shown. Address, phone, "
+             "attendant and relative details are intentionally excluded. "
+             "Missing values stay blank \u2014 never fabricated.")
+
+    # -- Section B --------------------------------------------------------
+    b = bill.get("section_b") or {}
+    pdf.section("Section B \u2014 Hospital and Bill Information")
+    pdf.kv_grid([
+        ("Hospital name", b.get("hospital_name")),
+        ("Original bill number", b.get("original_bill_number")),
+        ("Bill date", b.get("bill_date")),
+        ("Source file", b.get("source_file")),
+        ("Source pages", b.get("source_pages")),
+        ("Bill date note", b.get("bill_date_note")),
+    ], cols=2)
+    pdf.note("Hospital name, original bill number and Bill Date are kept "
+             "separate; Bill Date is never taken from the discharge date.")
+    pdf.ln(1)
+
+    # -- Section C --------------------------------------------------------
+    pdf.section("Section C \u2014 Department-Wise Bill Breakup")
+    depts = bill.get("section_c") or []
+    if not depts:
+        pdf.note("No department line items in this claim.")
+    for group in depts:
+        name = group.get("department") or "Unassigned"
+        items = group.get("items") or []
+        pdf.sub(f"{name}  ({len(items)} item{'s' if len(items) != 1 else ''})")
+        if not items:
+            pdf.note("  (no line items captured for this department)")
+            continue
+        rows = []
+        for it in items:
+            rows.append([
+                it.get("sl_no") or "",
+                (it.get("service_code") or "") + (
+                    (" / " + it.get("hsn")) if it.get("hsn") else ""),
+                it.get("description_raw") or it.get("item_name") or "",
+                it.get("qty_raw") or it.get("qty") or "",
+                it.get("unit_rate_raw") or it.get("unit_rate") or "",
+                it.get("amount") if it.get("amount") is not None
+                else it.get("amount_raw") or "",
+                "payer" if it.get("section") == "payer" else "patient",
+                it.get("source_page") or "\u2014",
+            ])
+        pdf.data_table(
+            ["Sl", "Code / HSN", "Description (original)", "Qty",
+             "Rate", "Amount", "Group", "Pg"],
+            rows,
+            widths=[8, 24, 58, 12, 24, 24, 18, 14],
+            aligns=("CENTER", "LEFT", "LEFT", "RIGHT", "RIGHT",
+                    "RIGHT", "CENTER", "CENTER"),
+            font_size=6.8, row_line_height=3.4)
+        pdf.ln(1)
+
+    # -- Section D --------------------------------------------------------
+    d = bill.get("section_d") or {}
+    pdf.section("Section D \u2014 Financial Summary")
+    printed = d.get("printed") or {}
+    pdf.kv_grid([
+        ("Original service amount", printed.get("service_amount")),
+        ("Department total (printed)", printed.get("department_total_printed")),
+        ("Deposit Cash", printed.get("deposit_cash")),
+        ("Deposit NonCash", printed.get("deposit_non_cash")),
+        ("Deposit Total", printed.get("deposit_total")),
+        ("To Pay Cash", printed.get("to_pay_cash")),
+        ("To Pay NonCash", printed.get("to_pay_non_cash")),
+        ("To Pay Total", printed.get("to_pay_total")),
+        ("Patient Payable", d.get("patient_payable")),
+        ("Payer Payable", d.get("payer_payable")),
+        ("Net Payable", printed.get("net_payable")),
+        ("Grand total (printed)", printed.get("printed_grand_total")),
+    ], cols=2)
+    pdf.ln(1)
+    if d.get("department_totals"):
+        pdf.sub("Department totals (paise-exact sums of printed line items)")
+        pdf.data_table(
+            ["Department", "Computed total"],
+            [[t.get("department"), t.get("computed_total") or "\u2014"]
+             for t in d.get("department_totals")],
+            widths=[120, 62], aligns=("LEFT", "RIGHT"))
+        clt = d.get("computed_lines_total") or "\u2014"
+        pdf.note(f"Computed lines total: {clt}")
+    disc = d.get("discrepancies") or []
+    if disc:
+        pdf.sub("Reconciliation discrepancies (recorded, never adjusted)")
+        for x in disc:
+            comp = x.get("computed") or "\u2013"
+            prnt = x.get("printed") or "\u2013"
+            diff = (f" \u00b7 difference {x.get('difference')}"
+                    if x.get("difference") else "")
+            pdf.note(f"\u25a0 {x.get('code')}: computed {comp} vs printed "
+                     f"{prnt}{diff} \u00b7 {x.get('detail', '')}")
+    else:
+        pdf.note("No reconciliation discrepancies recorded.")
+    if d.get("amount_in_words"):
+        pdf.note(f"Amount in words (printed): {d['amount_in_words']}")
+    pdf.note(d.get("note") or "")
+
+    # -- Section E --------------------------------------------------------
+    pdf.section("Section E \u2014 Manual Corrections (audit history)")
+    entries = bill.get("section_e") or []
+    if not entries:
+        pdf.note("No manual corrections recorded.")
+    else:
+        rows = []
+        for e in entries:
+            rows.append([
+                e.get("kind", ""),
+                e.get("field", ""),
+                e.get("original") or "\u2014",
+                e.get("corrected") or "\u2014",
+                e.get("reason") or "\u2014",
+                e.get("user") or "",
+                e.get("at") or "",
+                "reversed" if e.get("reversed") else "active",
+            ])
+        pdf.data_table(
+            ["Kind", "Field / row", "Original (preserved)", "Corrected",
+             "Reason", "By", "When", "State"],
+            rows,
+            widths=[16, 26, 40, 34, 26, 14, 18, 8],
+            font_size=6.4, row_line_height=3.2)
+        pdf.note("Original extracted values are never overwritten; "
+                 "corrections remain reversible where recorded.")
+
+    # -- notices ----------------------------------------------------------
+    warns = bill.get("warnings") or []
+    if warns:
+        pdf.section("Notices")
+        for w in warns:
+            pdf.note(f"\u25a0 {w.get('code')}: {w.get('message')}")
+    return pdf
+
+
+def build_standard_bill_pdf(bill: dict, *,
+                            margins: Optional[dict] = None,
+                            generated_at: Optional[str] = None
+                            ) -> tuple:
+    """Render the Standard Government Bill (two passes for Page X of Y)."""
+    if generated_at is None:
+        generated_at = datetime.now(timezone.utc).strftime(
+            "%Y-%m-%d %H:%M UTC")
+    first = _render_standard_bill(bill, generated_at, None, margins)
+    total = first.page
+    second = _render_standard_bill(bill, generated_at, total, margins)
+    return bytes(second.output()), total

@@ -394,6 +394,19 @@ class Handler(BaseHTTPRequestHandler):
                 # marked draft, may carry warnings.
                 self._handle_claim_pdf(parts[3], parts[4], finalize=False)
                 return
+            if (len(parts) == 7 and parts[5] == "pdf"
+                    and parts[6] == "standard"):
+                # Phase 9.6: Standard Government Bill PDF (Sections A–E).
+                self._handle_standard_bill_pdf(parts[3], parts[4])
+                return
+            if (len(parts) == 6 and parts[5] == "standard-bill"):
+                # Phase 9.6: Standard Government Bill JSON (UI preview).
+                self._handle_standard_bill_json(parts[3], parts[4])
+                return
+        if route == "/api/formats/profiles":
+            from .extraction.profiles import list_profiles
+            self._send_json({"profiles": list_profiles()})
+            return
         self._send_json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
@@ -468,11 +481,31 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/railway/workflow/void":
             self._handle_railway_void()
             return
+        if route == "/api/formats/profiles/propose":
+            self._handle_profile_propose()
+            return
+        if route == "/api/formats/profiles/approve":
+            self._handle_profile_approve()
+            return
+        if route == "/api/formats/profiles/reject":
+            self._handle_profile_reject()
+            return
         if route == "/api/claims":
             self._handle_claim_save()
             return
         if route.startswith("/api/claims/"):
             parts = route.split("/")  # ['', 'api', 'claims', scheme, id, …]
+            if (len(parts) == 7 and parts[5] == "corrections"
+                    and parts[6] == "patient"):
+                # Phase 9.6 Section E: patient-field correction (reason +
+                # original preserved; extraction never overwritten).
+                self._handle_patient_correction(parts[3], parts[4])
+                return
+            if (len(parts) == 7 and parts[5] == "corrections"
+                    and parts[6] == "undo"):
+                # Phase 9.6 Section E: reverse the latest correction.
+                self._handle_patient_correction_undo(parts[3], parts[4])
+                return
             if (len(parts) == 7 and parts[5] == "pdf"
                     and parts[6] == "final-railway"):
                 # Phase 9.5 Section D: internal final Railway bill —
@@ -1893,6 +1926,244 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json(
                 {"error": f"final Railway bill failed: {exc}"}, 500)
+
+    # ------------------------------------------------------------------
+    # Phase 9.6 — Standard Government Bill, patient corrections, profiles
+    # ------------------------------------------------------------------
+    def _load_claim_or_404(self, scheme: str, claim_id: str):
+        try:
+            return self.ctx.store.load(scheme, claim_id)
+        except ClaimCipherError as exc:
+            self._send_json({"error": str(exc)}, 500)
+            return None
+        except (ValueError, FileNotFoundError) as exc:
+            self._send_json({"error": str(exc)}, 404)
+            return None
+
+    def _handle_standard_bill_json(self, scheme: str,
+                                   claim_id: str) -> None:
+        """GET /api/claims/<scheme>/<id>/standard-bill — Sections A–E."""
+        claim = self._load_claim_or_404(scheme, claim_id)
+        if claim is None:
+            return
+        from .standard_bill import build_standard_bill
+        try:
+            bill = build_standard_bill(claim.to_dict())
+        except Exception as exc:
+            self._send_json({"error": f"standard bill failed: {exc}"}, 500)
+            return
+        self._send_json({"bill": bill})
+
+    def _handle_standard_bill_pdf(self, scheme: str,
+                                  claim_id: str) -> None:
+        """GET /api/claims/<scheme>/<id>/pdf/standard — rendered PDF
+        (letterhead margins applied; two passes for Page X of Y)."""
+        import base64
+        claim = self._load_claim_or_404(scheme, claim_id)
+        if claim is None:
+            return
+        from .pdfgen import build_standard_bill_pdf
+        from .settings import load_letterhead
+        from .standard_bill import build_standard_bill
+        try:
+            bill = build_standard_bill(claim.to_dict())
+            data, pages = build_standard_bill_pdf(
+                bill, margins=load_letterhead())
+        except Exception as exc:
+            self._send_json(
+                {"error": f"standard bill PDF failed: {exc}"}, 500)
+            return
+        self._send_json({
+            "generated": True,
+            "label": bill["label"],
+            "official_format": False,
+            "pdf_base64": base64.b64encode(data).decode("ascii"),
+            "filename": f"standard_bill_{claim_id}.pdf",
+            "pages": pages,
+            "warnings": bill["warnings"],
+        })
+
+    def _handle_patient_correction(self, scheme: str,
+                                   claim_id: str) -> None:
+        """POST /api/claims/<scheme>/<id>/corrections/patient
+
+        Body: {field, value, reason, user}. Field must be one of the 11
+        primary fields. The extraction snapshot is never overwritten —
+        the record keeps original + corrected + reason + timestamp +
+        source evidence, and is reversible via .../corrections/undo.
+        """
+        try:
+            payload = self._read_body_json()
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+            return
+        claim = self._load_claim_or_404(scheme, claim_id)
+        if claim is None:
+            return
+        from .extraction.schema import PRIMARY_FIELDS
+        from .standard_bill import (_FIELD_ALIASES,
+                                    primary_fields_for_claim)
+        raw_field = str(payload.get("field") or "")
+        canonical = _FIELD_ALIASES.get(raw_field, raw_field)
+        if canonical not in PRIMARY_FIELDS:
+            self._send_json({
+                "error": "field must be one of the 11 primary patient/"
+                         "bill fields"
+            }, 400)
+            return
+        value = payload.get("value")
+        if not isinstance(value, str) or not value.strip():
+            self._send_json({"error": "value is required"}, 400)
+            return
+        reason = str(payload.get("reason") or "").strip()
+        if not reason:
+            self._send_json({"error": "reason is required"}, 400)
+            return
+        user = str(payload.get("user") or "").strip() or "operator"
+
+        effective = primary_fields_for_claim(claim.to_dict())
+        before = effective.get(canonical) or {}
+        extraction = claim.extraction or {}
+        src = (extraction.get("primary") or {}).get(canonical) or {}
+        from datetime import datetime, timezone
+        entry = {
+            "kind": "patient_field",
+            "field": canonical,
+            "original": before.get("value"),
+            "original_raw": src.get("raw") or before.get("raw") or "",
+            "value": value.strip(),
+            "reason": reason,
+            "user": user,
+            "at": datetime.now(timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"),
+            "evidence": {
+                "page": src.get("page"),
+                "raw": src.get("raw", ""),
+                "confidence": src.get("confidence", ""),
+                "method": src.get("method", ""),
+            },
+            "reversed": False,
+        }
+        corrections = list(claim.corrections or [])
+        corrections.append(entry)
+        claim.corrections = corrections
+        claim.touch()
+        try:
+            self.ctx.store.save(claim)
+        except Exception as exc:
+            self._send_json({"error": f"save failed: {exc}"}, 500)
+            return
+        self._send_json({
+            "created": True,
+            "correction": entry,
+            "effective": primary_fields_for_claim(claim.to_dict()),
+        }, 201)
+
+    def _handle_patient_correction_undo(self, scheme: str,
+                                        claim_id: str) -> None:
+        """POST /api/claims/<scheme>/<id>/corrections/undo
+
+        Body: {field}. Marks the latest active correction for that field
+        as reversed (history is kept — never deleted).
+        """
+        try:
+            payload = self._read_body_json()
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+            return
+        claim = self._load_claim_or_404(scheme, claim_id)
+        if claim is None:
+            return
+        from .extraction.schema import PRIMARY_FIELDS
+        from .standard_bill import _FIELD_ALIASES
+        raw_field = str(payload.get("field") or "")
+        canonical = _FIELD_ALIASES.get(raw_field, raw_field)
+        if canonical not in PRIMARY_FIELDS:
+            self._send_json({"error": "unknown field"}, 400)
+            return
+        target = None
+        for entry in reversed(list(claim.corrections or [])):
+            if isinstance(entry, dict) and \
+                    entry.get("field") == canonical and \
+                    not entry.get("reversed"):
+                target = entry
+                break
+        if target is None:
+            self._send_json({
+                "error": "no active correction to undo for this field"
+            }, 404)
+            return
+        target["reversed"] = True
+        from datetime import datetime, timezone
+        target["reversed_at"] = datetime.now(timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+        claim.touch()
+        try:
+            self.ctx.store.save(claim)
+        except Exception as exc:
+            self._send_json({"error": f"save failed: {exc}"}, 500)
+            return
+        from .standard_bill import primary_fields_for_claim
+        self._send_json({
+            "undone": True,
+            "correction": target,
+            "effective": primary_fields_for_claim(claim.to_dict()),
+        })
+
+    def _handle_profile_propose(self) -> None:
+        """POST /api/formats/profiles/propose — create a PENDING
+        hospital-format profile (never auto-approved)."""
+        try:
+            payload = self._read_body_json()
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+            return
+        from .extraction.profiles import ProfileError, propose_profile
+        try:
+            rec = propose_profile(
+                hospital=str(payload.get("hospital") or ""),
+                signature=str(payload.get("signature") or ""),
+                field_aliases=payload.get("field_aliases"),
+                column_maps=payload.get("column_maps"),
+                notes=str(payload.get("notes") or ""),
+                source_notes=str(payload.get("source_notes") or ""),
+            )
+        except ProfileError as exc:
+            self._send_json({"error": str(exc)}, 400)
+            return
+        self._send_json({"created": True, "profile": rec}, 201)
+
+    def _handle_profile_approve(self) -> None:
+        """POST /api/formats/profiles/approve — explicit approval makes
+        a pending profile reusable for future bills."""
+        try:
+            payload = self._read_body_json()
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+            return
+        from .extraction.profiles import ProfileError, approve_profile
+        try:
+            rec = approve_profile(str(payload.get("id") or ""))
+        except ProfileError as exc:
+            self._send_json({"error": str(exc)}, 400)
+            return
+        self._send_json({"approved": True, "profile": rec})
+
+    def _handle_profile_reject(self) -> None:
+        """POST /api/formats/profiles/reject — reject a pending profile."""
+        try:
+            payload = self._read_body_json()
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": str(exc)}, 400)
+            return
+        from .extraction.profiles import ProfileError, reject_profile
+        try:
+            rec = reject_profile(str(payload.get("id") or ""),
+                                 reason=str(payload.get("reason") or ""))
+        except ProfileError as exc:
+            self._send_json({"error": str(exc)}, 400)
+            return
+        self._send_json({"rejected": True, "profile": rec})
 
 
 def make_handler(ctx: AppContext):

@@ -96,12 +96,13 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
               <button class="btn primary" type="button" id="choosePdf">Select PDF</button>
             </div>
             <div class="file-meta" id="pdfMeta" hidden><div><strong id="pdfName">—</strong><div class="file-size" id="pdfSize"></div></div><button class="btn small" id="removePdf">Remove</button></div>
-            <div class="card-head" style="margin:17px 0 0"><div><div class="card-title">Patient & bill details</div><div class="card-desc">Extracted values will populate these fields; every value remains editable.</div></div><span class="tag gold">Source-linked fields</span></div>
+            <div class="card-head" style="margin:17px 0 0"><div><div class="card-title">Patient & bill details</div><div class="card-desc">Extracted values will populate these fields; every value remains editable.</div></div><span class="tag gold">Source-linked fields</span><button class="btn small" type="button" id="viewSourceDetails">View Source Details</button></div>
             <div class="patient-grid" id="patientFields">
               <div class="field"><label>Patient name</label><input id="patientName" placeholder="Auto-filled from PDF"></div>
               <div class="field"><label>Age</label><input id="patientAge" placeholder="Age"></div>
               <div class="field"><label>Sex</label><select id="patientSex"><option value="">Select</option><option>Male</option><option>Female</option><option>Other</option></select></div>
               <div class="field"><label>UHID</label><input id="uhid" placeholder="UHID"></div>
+              <div class="field"><label>BPL status / number</label><input id="bplStatus" placeholder="BPL (if printed)"></div>
               <div class="field"><label>IP number</label><input id="ipNumber" placeholder="IP number"></div>
               <div class="field"><label>Hospital bill number</label><input id="billNumber" placeholder="Bill number"></div>
               <div class="field"><label>Bill date</label><input id="billDate" placeholder="DD-MMM-YYYY"></div>
@@ -111,6 +112,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
               <div class="field"><label>Speciality</label><input id="speciality" placeholder="Speciality"></div>
               <div class="field"><label>Ward / bed</label><input id="wardBed" placeholder="Ward and bed"></div>
             </div>
+            <div id="sourceDetailsPanel" class="extract-panel" hidden></div>
           </section>
 
           <section class="card">
@@ -173,6 +175,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
 
         <section class="card" style="margin-top:14px">
           <div class="card-head"><div><div class="eyebrow">Hospital bill annexures</div><div class="card-title">Pharmacy & consumables</div><div class="card-desc">Department rows extracted from the hospital PDF will appear here with item IDs, PMIS/HSN references, quantities, rates, amounts and source pages.</div></div><span class="tag" id="deptStatus">Awaiting hospital PDF</span></div>
+          <input id="deptSearch" placeholder="Search department items…" aria-label="Search department items" style="width:100%;max-width:340px;font:10px var(--mono);padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:8px">
           <div class="dept-tabs" id="deptTabs" role="tablist">
             <button class="dept-tab active" data-scheme-dept="cghs" data-dept="IP Pharmacy">IP Pharmacy <span>0</span></button>
             <button class="dept-tab" data-scheme-dept="cghs" data-dept="OP Pharmacy">OP Pharmacy <span>0</span></button>
@@ -269,7 +272,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <div class="review-bar"><div><strong>Backend integration pending</strong><span>PDF extraction, rate matching, reconciliation and final document rendering are the next implementation tasks.</span></div><span class="tag gold">UI starter</span></div>
         </section>
 
-        <div class="bottom-actions"><div><strong>CGHS claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="pdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="previewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="saveDraft">Save draft</button><button class="btn primary gold" id="generateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Draft PDF</button></div></div>
+        <div class="bottom-actions"><div><strong>CGHS claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="pdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="previewStdBill" title="Preview the standardized internal Government Bill (Sections A–E) from the saved claim">Preview Standard Bill</button><button class="btn" id="previewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="saveDraft">Save draft</button><button class="btn primary gold" id="generateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Draft PDF</button></div></div>
       </section>
 
       <section class="page" id="page-railway">
@@ -293,12 +296,13 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
               <button class="btn primary" type="button" id="rwChoosePdf">Select PDF</button>
             </div>
             <div class="file-meta" id="rwPdfMeta" hidden><div><strong id="rwPdfName">—</strong><div class="file-size" id="rwPdfSize"></div></div><button class="btn small" id="rwRemovePdf">Remove</button></div>
-            <div class="card-head" style="margin:17px 0 0"><div><div class="card-title">Patient & bill details</div><div class="card-desc">Extracted values will populate these fields; every value remains editable.</div></div><span class="tag gold">Source-linked fields</span></div>
+            <div class="card-head" style="margin:17px 0 0"><div><div class="card-title">Patient & bill details</div><div class="card-desc">Extracted values will populate these fields; every value remains editable.</div></div><span class="tag gold">Source-linked fields</span><button class="btn small" type="button" id="rwViewSourceDetails">View Source Details</button></div>
             <div class="patient-grid" id="rwPatientFields">
               <div class="field"><label>Patient name</label><input id="rwPatientName" placeholder="Auto-filled from PDF"></div>
               <div class="field"><label>Age</label><input id="rwPatientAge" placeholder="Age"></div>
               <div class="field"><label>Sex</label><select id="rwPatientSex"><option value="">Select</option><option>Male</option><option>Female</option><option>Other</option></select></div>
               <div class="field"><label>UHID</label><input id="rwUhid" placeholder="UHID"></div>
+              <div class="field"><label>BPL status / number</label><input id="rwBplStatus" placeholder="BPL (if printed)"></div>
               <div class="field"><label>IP number</label><input id="rwIpNumber" placeholder="IP number"></div>
               <div class="field"><label>Hospital bill number</label><input id="rwBillNumber" placeholder="Bill number"></div>
               <div class="field"><label>Bill date</label><input id="rwBillDate" placeholder="DD-MMM-YYYY"></div>
@@ -308,6 +312,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
               <div class="field"><label>Speciality</label><input id="rwSpeciality" placeholder="Speciality"></div>
               <div class="field"><label>Ward / bed</label><input id="rwWardBed" placeholder="Ward and bed"></div>
             </div>
+            <div id="rwSourceDetailsPanel" class="extract-panel" hidden></div>
           </section>
 
           <section class="card">
@@ -354,6 +359,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
 
         <section class="card" style="margin-top:14px">
           <div class="card-head"><div><div class="eyebrow">Hospital bill annexures</div><div class="card-title">Pharmacy & consumables</div><div class="card-desc">Department rows extracted from the hospital PDF will appear here with item IDs, PMIS/HSN references, quantities, rates, amounts and source pages.</div></div><span class="tag" id="rwDeptStatus">Awaiting hospital PDF</span></div>
+          <input id="rwDeptSearch" placeholder="Search department items…" aria-label="Search department items" style="width:100%;max-width:340px;font:10px var(--mono);padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:8px">
           <div class="dept-tabs" id="rwDeptTabs" role="tablist">
             <button class="dept-tab active" data-scheme-dept="railway" data-dept="IP Pharmacy">IP Pharmacy <span>0</span></button>
             <button class="dept-tab" data-scheme-dept="railway" data-dept="OP Pharmacy">OP Pharmacy <span>0</span></button>
@@ -421,7 +427,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
           <div id="rwMatchView" style="margin-top:9px"></div>
         </section>
 
-        <div class="bottom-actions"><div><strong>Railway claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="rwPdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="rwPreviewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="rwSaveDraft">Save draft</button><button class="btn primary gold" id="rwGenerateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Draft PDF</button></div></div>
+        <div class="bottom-actions"><div><strong>Railway claim workspace</strong><small>UI starter · no claim is finalized until backend and real-document tests are connected.</small><small id="rwPdfFeedback" style="display:block;margin-top:4px;color:var(--muted)">PDF draft actions run against the saved claim; every generated PDF is watermarked DRAFT.</small></div><div class="btn-row"><button class="btn" id="rwPreviewStdBill" title="Preview the standardized internal Government Bill (Sections A–E) from the saved claim">Preview Standard Bill</button><button class="btn" id="rwPreviewClaim" title="Generate a draft PDF preview from the saved claim — clearly marked DRAFT, may show warnings">Preview Draft PDF</button><button class="btn" id="rwSaveDraft">Save draft</button><button class="btn primary gold" id="rwGenerateClaim" title="Validate critical review items, then generate the draft claim PDF">Finalize Draft PDF</button></div></div>
       </section>
 
       <section class="page" id="page-saved">
@@ -885,6 +891,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
     {id:'patientAge',  g:'patient', k:'age', out:'age_raw'},
     {id:'patientSex',  g:'patient', k:'sex', out:'sex'},
     {id:'uhid',        g:'patient', k:'uhid', out:'uhid'},
+    {id:'bplStatus',   g:'patient', k:'bpl',  out:'bpl'},
     {id:'ipNumber',    g:'patient', k:'ip_number', out:'ip_number'},
     {id:'doctor',      g:'patient', k:'doctor', out:'doctor'},
     {id:'speciality',  g:'patient', k:'speciality', out:'speciality'},
@@ -912,7 +919,10 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   ];
   function evOf(data, f){
     if(f.g === 'finance') return (data.finance && data.finance.fields && data.finance.fields[f.k]) || null;
-    return (data[f.g] && data[f.g][f.k]) || null;
+    const direct = (data[f.g] && data[f.g][f.k]) || null;
+    if(direct) return direct;
+    /* Phase 9.6 — universal primary-field schema (Section 1) */
+    return (data.primary && data.primary[f.k]) || null;
   }
   function readB64(file){
     return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]||''); r.onerror=()=>rej(r.error||new Error('read failed')); r.readAsDataURL(file); });
@@ -1024,6 +1034,8 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         '<td>'+esc(it.amount_raw||'—')+(it.check==='amount_mismatch'?' ⚠':'')+'</td>'+
         '<td>p.'+esc(it.source_page)+suffix+'</td>'+action+'</tr>';
     }).join('') || '<tr><td class="empty-cell" colspan="'+span+'">No rows in this department.</td></tr>';
+    /* Phase 9.6 — re-apply the active search query after every re-render */
+    if(typeof window.applyDeptFilter === 'function') window.applyDeptFilter(scheme);
   }
 
   function renderTabs(scheme, data){
@@ -1367,6 +1379,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
         const put=(id,v)=>{const n=$(id); if(n && v!=null && String(v)!=='') n.value=String(v);};
         if(c.patient){
           put('rwPatientName',c.patient.patient_name); put('rwUhid',c.patient.uhid);
+        put('rwBplStatus',c.patient.bpl);
           put('rwIpNumber',c.patient.ip_number); put('rwPatientAge',c.patient.age);
           put('rwPatientSex',c.patient.sex); put('rwDoa',c.patient.doa);
           put('rwDod',c.patient.dod); put('rwDoctor',c.patient.doctor);
@@ -1417,6 +1430,7 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       const put=(id,v)=>{const n=$(id); if(n && v!=null && String(v)!=='') n.value=String(v);};
       if(c.patient){
         put('patientName',c.patient.patient_name); put('uhid',c.patient.uhid);
+        put('bplStatus',c.patient.bpl);
         put('ipNumber',c.patient.ip_number); put('patientAge',c.patient.age);
         put('patientSex',c.patient.sex); put('doa',c.patient.doa);
         put('dod',c.patient.dod); put('attenderName',c.patient.attender_name);
@@ -2482,13 +2496,13 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
   const schemes=['cghs','railway'];
   const map = {
     cghs:{
-      patient:{patient_name:'patientName',age_raw:'patientAge',sex:'patientSex',uhid:'uhid',ip_number:'ipNumber',doctor:'doctor',speciality:'speciality',ward_bed:'wardBed',doa_raw:'doa',dod_raw:'dod'},
+      patient:{patient_name:'patientName',age_raw:'patientAge',sex:'patientSex',uhid:'uhid',bpl:'bplStatus',ip_number:'ipNumber',doctor:'doctor',speciality:'speciality',ward_bed:'wardBed',doa_raw:'doa',dod_raw:'dod'},
       bill:{bill_number:'billNumber',bill_date_raw:'billDate'},
       finance:{service_amount:'serviceAmount',total_discount:'totalDiscount',amount_after_discount:'afterDiscount',bill_of_supply:'billOfSupply',tax_invoice:'taxInvoice',total_payable:'totalPayable',authorization_amount:'authorizationAmount',deposit_cash:'depositCash',deposit_non_cash:'depositNonCash',to_pay_cash:'toPayCash',to_pay_non_cash:'toPayNonCash',refunded:'toBeRefunded',net_payable:'netPayable',amount_in_words:'amountInWords'},
       portal:'portalPaste'
     },
     railway:{
-      patient:{patient_name:'rwPatientName',age_raw:'rwPatientAge',sex:'rwPatientSex',uhid:'rwUhid',ip_number:'rwIpNumber',doctor:'rwDoctor',speciality:'rwSpeciality',ward_bed:'rwWardBed',doa_raw:'rwDoa',dod_raw:'rwDod'},
+      patient:{patient_name:'rwPatientName',age_raw:'rwPatientAge',sex:'rwPatientSex',uhid:'rwUhid',bpl:'rwBplStatus',ip_number:'rwIpNumber',doctor:'rwDoctor',speciality:'rwSpeciality',ward_bed:'rwWardBed',doa_raw:'rwDoa',dod_raw:'rwDod'},
       bill:{bill_number:'rwBillNumber',bill_date_raw:'rwBillDate'},
       finance:{service_amount:'rwServiceAmount',total_discount:'rwTotalDiscount',amount_after_discount:'rwAfterDiscount',bill_of_supply:'rwBillOfSupply',tax_invoice:'rwTaxInvoice',total_payable:'rwTotalPayable',authorization_amount:'rwAuthorizationAmount',deposit_cash:'rwDepositCash',deposit_non_cash:'rwDepositNonCash',to_pay_cash:'rwToPayCash',to_pay_non_cash:'rwToPayNonCash',refunded:'rwToBeRefunded',net_payable:'rwNetPayable',amount_in_words:'rwAmountInWords'},
       portal:''      /* Railway never reads or sends portal data */
@@ -3033,6 +3047,101 @@ if(window.GCS && window.GCSX && window.GCSX.saveDraft){ window.GCS.saveDraft = w
   window.GCSX = window.GCSX || {};
   window.GCSX.renderRwWorkflow = renderRwWorkflow;
   window.GCSX.refreshSettings = refreshSettings;
+})();
+</script>
+
+<script>
+/* ------------------------------------------------------------------
+   Phase 9.6 — Standard Government Bill, source details, dept search.
+   Design: ice silver / deep aubergine / marigold (existing tokens);
+   advanced extraction diagnostics stay behind "View Source Details".
+------------------------------------------------------------------ */
+(function(){
+  const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const t96 = m => { const t=document.getElementById('toast'); if(!t) return; t.textContent=m; t.classList.add('show'); clearTimeout(window.__gcs96T); window.__gcs96T=setTimeout(()=>t.classList.remove('show'),3400); };
+
+  async function openStandardBill(scheme, claimId, btn){
+    if(!claimId){ t96('Save the draft first — the standard bill builds from the saved claim.'); return; }
+    const old = btn.textContent; btn.disabled = true; btn.textContent = 'Generating…';
+    try{
+      const r = await fetch('api/claims/'+scheme+'/'+encodeURIComponent(claimId)+'/pdf/standard');
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok || !d.pdf_base64){ t96('Standard bill failed: '+(d.error||('HTTP '+r.status))); return; }
+      const bytes = Uint8Array.from(atob(d.pdf_base64), c=>c.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
+      window.open(url, '_blank');
+      t96(d.label+' · '+d.pages+' page(s) · internal, not an official submission');
+    }catch(e){ t96('Standard bill failed: '+e); }
+    finally{ btn.disabled = false; btn.textContent = old; }
+  }
+
+  /* View Source Details — the 11 primary fields with raw value, page,
+     method, confidence and status. Address/phone/attendant/relative
+     details are intentionally absent (Section 1). */
+  const PRIMARY96 = [['patient_name','Patient Name'],['age','Age'],['sex','Sex'],
+    ['bill_number','Original Hospital Bill Number'],['bpl','BPL Status / Number'],
+    ['ip_number','IP Number'],['uhid','UHID / Hospital Unique ID'],
+    ['doctor','Treating / Consulting Doctor'],['doa','DOA + admission time'],
+    ['dod','DOD + discharge time'],['bill_date','Bill Date']];
+  function renderSourceDetails(scheme){
+    const panel = document.getElementById(scheme==='cghs' ? 'sourceDetailsPanel' : 'rwSourceDetailsPanel');
+    if(!panel) return;
+    const st = state[scheme];
+    if(!st || !st.data){
+      panel.innerHTML = '<div class="helper">Upload a hospital PDF to see extraction evidence.</div>';
+      panel.hidden = false; return;
+    }
+    const prim = st.data.primary || {};
+    const fmt = st.data.format || {};
+    let html = '<div class="table-wrap"><table><thead><tr><th>Field</th><th>Printed (raw)</th><th>Value</th><th>Page</th><th>Method</th><th>Conf.</th><th>Status</th></tr></thead><tbody>';
+    PRIMARY96.forEach(function(pair){
+      const r = prim[pair[0]] || {};
+      const status = !r.value ? 'missing — blank' : (r.review ? 'review' : 'extracted');
+      html += '<tr><td>'+esc(pair[1])+'</td><td class="mono">'+esc(r.raw||'—')+'</td>'+
+        '<td class="mono">'+esc(r.value||'—')+'</td><td>'+esc(r.page||'—')+'</td>'+
+        '<td>'+esc(r.method||'—')+'</td><td>'+esc(r.confidence||'—')+'</td>'+
+        '<td>'+esc(status)+'</td></tr>';
+    });
+    html += '</tbody></table></div>';
+    const hosp = (fmt.hospital||{}).value;
+    html += '<div class="ex-extras" style="margin-top:7px">'+
+      '<div><b>Document</b>: '+(hosp?esc(hosp):'hospital not identified')+
+      ' · <b>text mode</b>: '+esc((fmt.text_mode||{}).mode||'—')+
+      ' · <b>format path</b>: '+esc(fmt.path||'—')+
+      (fmt.unfamiliar ? ' · unfamiliar layout → general extraction path' : '')+'</div>'+
+      '<div>Address, phone, attendant and relative details are intentionally not extracted or shown.</div></div>';
+    panel.innerHTML = html;
+    panel.hidden = false;
+  }
+  function toggleSourceDetails(scheme){
+    const panel = document.getElementById(scheme==='cghs' ? 'sourceDetailsPanel' : 'rwSourceDetailsPanel');
+    if(!panel) return;
+    if(panel.hidden){ renderSourceDetails(scheme); }
+    else { panel.hidden = true; }
+  }
+
+  /* Searchable department tables — filters the visible dept rows. */
+  function applyDeptFilter(scheme){
+    const box = document.getElementById(scheme==='cghs' ? 'deptSearch' : 'rwDeptSearch');
+    const body = document.getElementById(scheme==='cghs' ? 'deptRows' : 'rwDeptRows');
+    if(!box || !body) return;
+    const q = String(box.value||'').trim().toLowerCase();
+    for(let i=0;i<body.rows.length;i++){
+      const tr = body.rows[i];
+      tr.style.display = !q || tr.textContent.toLowerCase().indexOf(q) !== -1 ? '' : 'none';
+    }
+  }
+  window.applyDeptFilter = applyDeptFilter;
+
+  function on(id, fn){ const el = document.getElementById(id); if(el) el.addEventListener('click', fn); }
+  on('previewStdBill', function(){ openStandardBill('cghs', (dupState.claimId || rateState.claimId || ''), this); });
+  on('rwPreviewStdBill', function(){ openStandardBill('railway', (rwState.claimId || ''), this); });
+  on('viewSourceDetails', function(){ toggleSourceDetails('cghs'); });
+  on('rwViewSourceDetails', function(){ toggleSourceDetails('railway'); });
+  ['deptSearch','rwDeptSearch'].forEach(function(id){
+    const b = document.getElementById(id);
+    if(b) b.addEventListener('input', function(){ applyDeptFilter(id==='deptSearch' ? 'cghs' : 'railway'); });
+  });
 })();
 </script>
 </body>

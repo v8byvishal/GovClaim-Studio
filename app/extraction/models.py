@@ -25,6 +25,10 @@ class ExtractedValue:
     confidence: str = "high"      # high | medium | low
     review: bool = False          # needs human review
     note: str = ""
+    # Phase 9.6 — layered extraction metadata:
+    method: str = "text"          # label_walk | line_scan | layout | ocr | missing
+    parts: dict = field(default_factory=dict)   # sub-parts (date/time, bpl status/number)
+    alternatives: list = field(default_factory=list)  # competing raw values (flagged)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -119,6 +123,9 @@ class ExtractionResult:
     totals: dict = field(default_factory=dict)
     warnings: list = field(default_factory=list)         # list[ExtractedWarning]
     stats: dict = field(default_factory=dict)
+    # Phase 9.6 — universal 11-field patient schema + format recognition:
+    primary: dict = field(default_factory=dict)     # PRIMARY_FIELDS -> ExtractedValue
+    format: dict = field(default_factory=dict)      # format_detect.analyze_document()
 
     def to_dict(self) -> dict:
         return {
@@ -150,4 +157,6 @@ class ExtractionResult:
             "totals": self.totals,
             "warnings": [w.to_dict() for w in self.warnings],
             "stats": self.stats,
+            "primary": {k: v.to_dict() for k, v in self.primary.items()},
+            "format": self.format,
         }

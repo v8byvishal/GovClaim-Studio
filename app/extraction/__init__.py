@@ -22,6 +22,12 @@ from .header import extract_header
 from .finance import parse_money_line, find_section_totals
 from .departments import extract_page1_summary, extract_departments
 from .reconcile import reconcile
+# Phase 9.6 — universal schema, format recognition, profiles, OCR, config
+from .config import load_config
+from .schema import extract_primary_fields, scan_primary_lines
+from .format_detect import analyze_document, detect_hospital, layout_signature
+from .profiles import match_profile
+from .ocr import ensure_readable
 
 __all__ = ["extract_bill", "ExtractionResult"]
 
@@ -129,6 +135,10 @@ def extract_bill(source: Union[str, os.PathLike, bytes, bytearray, io.IOBase],
     """
     warnings: list = []
     owned_stream = None
+    cfg, config_warnings = load_config()
+    for msg in config_warnings:
+        warnings.append(ExtractedWarning(
+            code="config_fallback", message=msg, severity="info"))
 
     if isinstance(source, (str, os.PathLike)):
         path = os.fspath(source)
@@ -152,8 +162,37 @@ def extract_bill(source: Union[str, os.PathLike, bytes, bytearray, io.IOBase],
             pages = pdf.pages
             page_count = len(pages)
 
+            # Phase 9.6 layered text strategy: scan every page's selectable
+            # text; OCR runs ONLY on unreliable pages (never elsewhere).
+            ocr_stats = ensure_readable(pages, cfg, warnings)
+
             patient, bill, header_warnings = extract_header(pages[0])
             warnings.extend(header_warnings)
+
+            # Universal 11-field patient schema (Section 1): header walk
+            # first, generic alias scan fills gaps (BPL etc.).
+            primary = extract_primary_fields(pages[0], patient, bill, cfg)
+
+            # OCR fallback layer for an unreliable page 1: label scan over
+            # the OCR text, marked method='ocr' + review (never 'high').
+            ocr_text = (ocr_stats.get("texts") or {}).get(1)
+            if ocr_text:
+                ocr_found = scan_primary_lines(
+                    [ln for ln in ocr_text.splitlines() if ln.strip()],
+                    page=1, cfg=cfg)
+                for key, rec in ocr_found.items():
+                    rec.method = "ocr"
+                    rec.confidence = cfg.ocr.ocr_review_confidence
+                    rec.review = True
+                    rec.note = ((rec.note + " | ") if rec.note else "") + \
+                        "offline OCR of an image-only page — verify"
+                    have = primary.get(key)
+                    if have is None or not have.value:
+                        primary[key] = rec
+                    elif have.value != rec.value and \
+                            rec.raw not in have.alternatives:
+                        have.alternatives.append(rec.raw)
+                        have.review = True
 
             page1_summary = extract_page1_summary(pages[0])
 
@@ -173,6 +212,20 @@ def extract_bill(source: Union[str, os.PathLike, bytes, bytearray, io.IOBase],
 
             departments, dept_warnings, _ = extract_departments(pages)
             warnings.extend(dept_warnings)
+            # Format recognition + verified-profile lookup. The hospital is
+            # identified from document layout only (never patient data);
+            # unknown layouts take the general path — they never fail just
+            # because the name/profile is unfamiliar.
+            found_fields = [k for k, v in primary.items()
+                            if v.method != "missing"]
+            doc_info = dict(detect_hospital(pages, name))
+            signature = layout_signature(
+                found_fields, doc_info.get("value") or "")
+            profile = match_profile(signature)
+            format_report = analyze_document(
+                pages, name, header_fields=found_fields, profile=profile)
+            format_report["ocr"] = {
+                k: v for k, v in ocr_stats.items() if k != "texts"}
     finally:
         if owned_stream is not None:
             owned_stream.close()
@@ -204,6 +257,15 @@ def extract_bill(source: Union[str, os.PathLike, bytes, bytearray, io.IOBase],
         "warning_count": len(warnings),
         "warning_codes": sorted({w.code for w in warnings}),
         "page1_summary_rows": len(page1_summary),
+        # Phase 9.6 — format recognition + OCR strategy stats:
+        "format_path": format_report.get("path"),
+        "format_unfamiliar": format_report.get("unfamiliar"),
+        "hospital_detected": bool(doc_info.get("value")),
+        "text_mode": format_report.get("text_mode", {}).get("mode"),
+        "ocr_pages": len(ocr_stats.get("unreliable") or []),
+        "ocr_attempted": len(ocr_stats.get("ocr_attempted") or []),
+        "primary_found": sum(1 for v in primary.values() if v.value),
+        "primary_missing": sum(1 for v in primary.values() if not v.value),
     }
 
     return ExtractionResult(
@@ -220,4 +282,6 @@ def extract_bill(source: Union[str, os.PathLike, bytes, bytearray, io.IOBase],
         totals=totals,
         warnings=warnings,
         stats=stats,
+        primary=primary,
+        format=format_report,
     )
