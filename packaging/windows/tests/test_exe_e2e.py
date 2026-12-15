@@ -1,4 +1,4 @@
-"""Windows EXE end-to-end verification (Phase 10) — 17 checks.
+r"""Windows EXE end-to-end verification (Phase 10) — 17 checks.
 
 Runs ONLY on actual Windows, against the REAL packaged portable
 application (``dist/GovClaim-Studio-Windows-Portable``), started exactly
