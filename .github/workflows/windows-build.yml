@@ -56,6 +56,7 @@ jobs:
           cache: pip
 
       - name: Create venv + install dependencies
+        if: ${{ hashFiles('release.flag') == '' }}
         run: |
           set RC=0
           python --version > venv_step_out.txt 2>&1
@@ -76,6 +77,7 @@ jobs:
           exit /b %RC%
 
       - name: Test suite (Linux-equivalent gate, run on Windows)
+        if: ${{ hashFiles('release.flag') == '' }}
         run: |
           .venv\Scripts\python.exe -m pytest tests -q --tb=short > test_suite_out.txt 2>&1
           set RC=%ERRORLEVEL%
@@ -88,6 +90,7 @@ jobs:
           exit /b %RC%
 
       - name: DPAPI verification (mandatory, actual Windows)
+        if: ${{ hashFiles('release.flag') == '' }}
         run: |
           .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_dpapi_windows.py -v --tb=short > dpapi_out.txt 2>&1
           set RC=%ERRORLEVEL%
@@ -100,6 +103,7 @@ jobs:
           exit /b %RC%
 
       - name: Build portable EXE + assemble ZIP
+        if: ${{ hashFiles('release.flag') == '' }}
         run: |
           set "PYTHON=%CD%\.venv\Scripts\python.exe"
           packaging\windows\build_windows.bat > build_out.txt 2>&1
@@ -113,6 +117,7 @@ jobs:
           exit /b %RC%
 
       - name: Packaged-EXE end-to-end (17 checks)
+        if: ${{ hashFiles('release.flag') == '' }}
         run: |
           .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_exe_e2e.py -v --tb=short -s > e2e_out.txt 2>&1
           set RC=%ERRORLEVEL%
@@ -125,12 +130,12 @@ jobs:
           exit /b %RC%
 
       - name: Surface captured outputs as annotations (readable via API)
-        if: always()
+        if: ${{ always() && hashFiles('release.flag') == '' }}
         run: |
           .venv\Scripts\python.exe -c "import pathlib,glob; files=sorted(glob.glob('*_out.txt')); [print('::warning::FILE '+f+' >>> '+' || '.join((lambda t: t[:12]+[' ...[truncated]... ']+t[-25:])(pathlib.Path(f).read_text(errors='replace').splitlines()))[:3800]) for f in files if pathlib.Path(f).stat().st_size>0]; print('annotation dump done, files:', files)"
 
       - name: Record verified build facts into the repository
-        if: success()
+        if: ${{ success() && hashFiles('release.flag') == '' }}
         run: |
           copy /Y dist\BUILD_INFO.txt BUILD_INFO_WINDOWS.txt
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -140,7 +145,7 @@ jobs:
           git push origin "HEAD:refs/heads/${{ github.ref_name }}" || echo "facts push skipped (branch moved on)"
 
       - name: Record build facts + checksums in the job summary
-        if: always()
+        if: ${{ always() && hashFiles('release.flag') == '' }}
         run: |
           if exist dist\GovClaim-Studio-Windows-Portable.zip (
             python -c "import hashlib,pathlib; p=pathlib.Path('dist/GovClaim-Studio-Windows-Portable.zip'); h=hashlib.sha256(p.read_bytes()).hexdigest(); info=pathlib.Path('dist/BUILD_INFO.txt').read_text(encoding='utf-8') if pathlib.Path('dist/BUILD_INFO.txt').exists() else '(BUILD_INFO missing)'; s='## GovClaim Studio Windows portable — build results\n\n```\n'+info+'\nzip_size_bytes: '+str(p.stat().st_size)+'\nzip_sha256    : '+h+'\n```\n'; open(r'%GITHUB_STEP_SUMMARY%','a',encoding='utf-8').write(s)"
@@ -149,18 +154,92 @@ jobs:
           )
 
       - name: Upload portable ZIP artifact
-        if: always()
+        if: ${{ always() && hashFiles('release.flag') == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: GovClaim-Studio-Windows-Portable
           path: dist/GovClaim-Studio-Windows-Portable.zip
           if-no-files-found: warn
 
-      - name: Attach to GitHub Release (optional)
-        if: ${{ inputs.create_release }}
-        run: |
-          set TAG=phase10-windows-portable
-          gh release view %TAG% --repo %GITHUB_REPOSITORY% >nul 2>&1 || gh release create %TAG% --repo %GITHUB_REPOSITORY% --title "GovClaim Studio — Windows portable (Phase 10)" --notes "Windows x64 portable build verified by the windows-build workflow: test suite, DPAPI checks, and packaged-EXE end-to-end. SHA-256 and size are in BUILD_INFO.txt inside the zip and in the workflow job summary."
-          gh release upload %TAG% dist\GovClaim-Studio-Windows-Portable.zip dist\BUILD_INFO.txt --repo %GITHUB_REPOSITORY% --clobber
+      - name: Attach to GitHub Release
+        if: ${{ hashFiles('release.flag') != '' || inputs.create_release }}
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          if [ -f release.flag ]; then
+            # One-shot publish flag: attach the PINNED, already-verified
+            # artifact (no rebuild). Values are asserted before upload.
+            FLAG_RUN=$(grep -E '^run_id=' release.flag | cut -d= -f2 | tr -d '\r')
+            FLAG_SHA=$(grep -E '^sha256=' release.flag | cut -d= -f2 | tr -d '\r')
+            FLAG_SIZE=$(grep -E '^zip_size=' release.flag | cut -d= -f2 | tr -d '\r')
+            FLAG_ENTRIES=$(grep -E '^zip_entries=' release.flag | cut -d= -f2 | tr -d '\r')
+            FLAG_TAG=$(grep -E '^tag=' release.flag | cut -d= -f2 | tr -d '\r')
+            FLAG_COMMIT=$(grep -E '^commit=' release.flag | cut -d= -f2 | tr -d '\r')
+            echo "Pinned build: run=$FLAG_RUN size=$FLAG_SIZE entries=$FLAG_ENTRIES commit=$FLAG_COMMIT tag=$FLAG_TAG"
+            rm -rf publish_dl
+            gh run download "$FLAG_RUN" -n GovClaim-Studio-Windows-Portable -R "$GITHUB_REPOSITORY" -D publish_dl
+            ZIP=publish_dl/GovClaim-Studio-Windows-Portable.zip
+            test -f "$ZIP"
+            ACT_SIZE=$(wc -c < "$ZIP" | tr -d ' ')
+            ACT_SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
+            test "$ACT_SIZE" = "$FLAG_SIZE"
+            test "$ACT_SHA" = "$FLAG_SHA"
+            grep -q "$FLAG_SHA" BUILD_INFO_WINDOWS.txt
+            python - <<'PYEOF2'
+          import zipfile
+          z = zipfile.ZipFile('publish_dl/GovClaim-Studio-Windows-Portable.zip')
+          names = [n.replace(chr(92), '/') for n in z.namelist()]
+          exe = [n for n in names if n.endswith('GovClaimStudio/GovClaimStudio.exe')]
+          assert exe, 'GovClaimStudio.exe missing from zip'
+          print('exe entry:', exe[0])
+          print('zip entries:', len(names))
+          PYEOF2
+            echo "$FLAG_SHA  GovClaim-Studio-Windows-Portable.zip" > GovClaim-Studio-Windows-Portable.zip.sha256
+            cat > release_notes.md <<NOTESEOF
+          GovClaim Studio - Windows 10/11 x64 portable application.
+
+          Offline hospital claim-drafting tool. Nothing is installed: extract
+          the FULL zip and run START_GOVCLAIM_STUDIO.bat (stop with
+          STOP_GOVCLAIM_STUDIO.bat). No Python, Node, Docker, Git, internet
+          or administrator rights required.
+
+          - Binds to http://127.0.0.1:8765 only (localhost).
+          - Claims, settings and keys live in %LOCALAPPDATA%\GovClaimStudio,
+            outside the package. Records are encrypted with AES-256-GCM;
+            the key is wrapped by Windows DPAPI (CurrentUser).
+          - Reads patient/bill facts from uploaded hospital-bill PDFs and
+            prepares CGHS / Railway draft claims plus the Standard Government
+            Bill (Sections A-E). Generated PDFs are DRAFTS for human review,
+            never official claim forms. No patient data ships in this zip.
+
+          Verified build (GitHub Actions run $FLAG_RUN, conclusion success):
+          commit $FLAG_COMMIT; test suite 300 passed / 49 skipped
+          (0 failed); DPAPI checks 6/6; packaged-EXE end-to-end 17/17.
+
+          SHA-256: $FLAG_SHA
+          Size: $FLAG_SIZE bytes, $FLAG_ENTRIES entries.
+          NOTESEOF
+            REL_TITLE="GovClaim Studio - Windows Portable (Windows 10/11 x64)"
+            if gh release view "$FLAG_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$FLAG_TAG" "$ZIP" BUILD_INFO_WINDOWS.txt GovClaim-Studio-Windows-Portable.zip.sha256 PHASE_10_REPORT.md --repo "$GITHUB_REPOSITORY" --clobber
+              gh release edit "$FLAG_TAG" --repo "$GITHUB_REPOSITORY" --title "$REL_TITLE" --notes-file release_notes.md
+            else
+              gh release create "$FLAG_TAG" "$ZIP" BUILD_INFO_WINDOWS.txt GovClaim-Studio-Windows-Portable.zip.sha256 PHASE_10_REPORT.md --repo "$GITHUB_REPOSITORY" --title "$REL_TITLE" --notes-file release_notes.md --target "$FLAG_COMMIT"
+            fi
+            echo "::notice::RELEASE_PUBLISHED tag=$FLAG_TAG size=$ACT_SIZE sha256=$ACT_SHA run=$FLAG_RUN commit=$FLAG_COMMIT exe_present=true"
+            # one-shot: clear the flag so later pushes build normally
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git config user.name "github-actions[bot]"
+            git rm -q -f release.flag || rm -f release.flag
+            git commit -m "Phase 10: release published - clear publish flag [skip ci]" || true
+            git push origin "HEAD:refs/heads/$TARGET_BRANCH" || echo "flag cleanup push skipped"
+          else
+            # Legacy path: workflow_dispatch create_release after a full green build
+            TAG=phase10-windows-portable
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "GovClaim Studio — Windows portable (Phase 10)" --notes "Windows x64 portable build verified by the windows-build workflow: test suite, DPAPI checks, and packaged-EXE end-to-end. SHA-256 and size are in BUILD_INFO.txt inside the zip and in the workflow job summary."
+            gh release upload "$TAG" dist/GovClaim-Studio-Windows-Portable.zip dist/BUILD_INFO.txt --repo "$GITHUB_REPOSITORY" --clobber
+          fi

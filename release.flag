@@ -1,0 +1,11 @@
+# GovClaim Studio - one-shot release publish flag (Phase 10).
+# Presence of this file makes windows-build.yml publish the PINNED,
+# already-verified artifact instead of rebuilding. The workflow clears
+# this file ([skip ci]) after a successful publish.
+# To publish a different build later: update these values and push.
+run_id=49530819708
+commit=6e1b8f3e88ee42c352268729666fe6e2ddbe4803
+sha256=40e6bf8217c3236e3ed8b1b4e10bcf478ae6ffdd5ac1450debb4f4554c1f403f
+zip_size=38184450
+zip_entries=653
+tag=govclaim-studio-windows-portable-v9.6
