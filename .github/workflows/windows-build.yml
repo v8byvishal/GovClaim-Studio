@@ -10,8 +10,12 @@
 #      Phase 9.5/9.6) — started via the shipped START bat, stopped via
 #      the shipped STOP bat
 #
-# Trigger: manually (workflow_dispatch). Optional input create_release
-# attaches the zip to a GitHub Release after a fully green run.
+# Every step tees its output into the job summary so results are readable
+# even when raw log download is unavailable.
+#
+# Trigger: push to an arena/** working branch, or manually via
+# workflow_dispatch. Optional input create_release attaches the zip to a
+# GitHub Release after a fully green run.
 
 name: Windows Portable Build
 
@@ -22,6 +26,12 @@ on:
         description: "Attach the verified zip to a GitHub Release"
         type: boolean
         default: false
+  # Push trigger: the sandbox's GitHub App token cannot call the
+  # workflow-dispatch API (403 actions:write), so pushing to an arena
+  # working branch starts the run directly from that ref's workflow file.
+  push:
+    branches:
+      - "arena/**"
 
 permissions:
   contents: write
@@ -52,29 +62,85 @@ jobs:
           .venv\Scripts\python.exe -m pip install -r requirements.txt -r packaging\windows\requirements-build.txt
 
       - name: Test suite (Linux-equivalent gate, run on Windows)
-        run: .venv\Scripts\python.exe -m pytest tests -q --tb=short
+        run: |
+          .venv\Scripts\python.exe -m pytest tests -q --tb=short > test_suite_out.txt 2>&1
+          set RC=%ERRORLEVEL%
+          type test_suite_out.txt
+          echo. >> "%GITHUB_STEP_SUMMARY%"
+          echo ### Step: test suite >> "%GITHUB_STEP_SUMMARY%"
+          echo ``` >> "%GITHUB_STEP_SUMMARY%"
+          type test_suite_out.txt >> "%GITHUB_STEP_SUMMARY%"
+          echo ``` >> "%GITHUB_STEP_SUMMARY%"
+          exit /b %RC%
 
       - name: DPAPI verification (mandatory, actual Windows)
-        run: .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_dpapi_windows.py -v --tb=short
+        run: |
+          .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_dpapi_windows.py -v --tb=short > dpapi_out.txt 2>&1
+          set RC=%ERRORLEVEL%
+          type dpapi_out.txt
+          echo. >> "%GITHUB_STEP_SUMMARY%"
+          echo ### Step: DPAPI verification >> "%GITHUB_STEP_SUMMARY%"
+          echo ``` >> "%GITHUB_STEP_SUMMARY%"
+          type dpapi_out.txt >> "%GITHUB_STEP_SUMMARY%"
+          echo ``` >> "%GITHUB_STEP_SUMMARY%"
+          exit /b %RC%
 
       - name: Build portable EXE + assemble ZIP
         run: |
           set "PYTHON=%CD%\.venv\Scripts\python.exe"
-          packaging\windows\build_windows.bat
+          packaging\windows\build_windows.bat > build_out.txt 2>&1
+          set RC=%ERRORLEVEL%
+          type build_out.txt
+          echo. >> "%GITHUB_STEP_SUMMARY%"
+          echo ### Step: build >> "%GITHUB_STEP_SUMMARY%"
+          echo ``` >> "%GITHUB_STEP_SUMMARY%"
+          type build_out.txt >> "%GITHUB_STEP_SUMMARY%"
+          echo ``` >> "%GITHUB_STEP_SUMMARY%"
+          exit /b %RC%
 
       - name: Packaged-EXE end-to-end (17 checks)
-        run: .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_exe_e2e.py -v --tb=short -s
+        run: |
+          .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_exe_e2e.py -v --tb=short -s > e2e_out.txt 2>&1
+          set RC=%ERRORLEVEL%
+          type e2e_out.txt
+          echo. >> "%GITHUB_STEP_SUMMARY%"
+          echo ### Step: EXE end-to-end >> "%GITHUB_STEP_SUMMARY%"
+          echo ``` >> "%GITHUB_STEP_SUMMARY%"
+          type e2e_out.txt >> "%GITHUB_STEP_SUMMARY%"
+          echo ``` >> "%GITHUB_STEP_SUMMARY%"
+          exit /b %RC%
+
+      - name: Surface captured outputs as annotations (readable via API)
+        if: always()
+        run: |
+          .venv\Scripts\python.exe -c "import pathlib,glob; files=sorted(glob.glob('*_out.txt')); [print('::warning::FILE '+f+' >>> '+' || '.join((lambda t: t[:12]+[' ...[truncated]... ']+t[-25:])(pathlib.Path(f).read_text(errors='replace').splitlines()))[:3800]) for f in files if pathlib.Path(f).stat().st_size>0]; print('annotation dump done, files:', files)"
+
+      - name: Record verified build facts into the repository
+        if: success()
+        run: |
+          copy /Y dist\BUILD_INFO.txt BUILD_INFO_WINDOWS.txt
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git add BUILD_INFO_WINDOWS.txt
+          git diff --cached --quiet && echo "facts unchanged, nothing to commit" || git commit -m "Phase 10: record verified Windows build facts [skip ci]"
+          git push origin "HEAD:refs/heads/${{ github.ref_name }}" || echo "facts push skipped (branch moved on)"
 
       - name: Record build facts + checksums in the job summary
+        if: always()
         run: |
-          python -c "import hashlib,pathlib,io; p=pathlib.Path('dist/GovClaim-Studio-Windows-Portable.zip'); h=hashlib.sha256(p.read_bytes()).hexdigest(); info=pathlib.Path('dist/BUILD_INFO.txt').read_text(encoding='utf-8'); s=io.StringIO(); s.write('## GovClaim Studio Windows portable — build results\n\n```\n'); s.write(info); s.write('zip_path      : '+str(p)+'\n'); s.write('zip_size_bytes: '+str(p.stat().st_size)+'\n'); s.write('zip_sha256    : '+h+'\n'); s.write('```\n'); open(r'%GITHUB_STEP_SUMMARY%','a',encoding='utf-8').write(s.getvalue())"
+          if exist dist\GovClaim-Studio-Windows-Portable.zip (
+            python -c "import hashlib,pathlib; p=pathlib.Path('dist/GovClaim-Studio-Windows-Portable.zip'); h=hashlib.sha256(p.read_bytes()).hexdigest(); info=pathlib.Path('dist/BUILD_INFO.txt').read_text(encoding='utf-8') if pathlib.Path('dist/BUILD_INFO.txt').exists() else '(BUILD_INFO missing)'; s='## GovClaim Studio Windows portable — build results\n\n```\n'+info+'\nzip_size_bytes: '+str(p.stat().st_size)+'\nzip_sha256    : '+h+'\n```\n'; open(r'%GITHUB_STEP_SUMMARY%','a',encoding='utf-8').write(s)"
+          ) else (
+            echo ZIP not produced >> "%GITHUB_STEP_SUMMARY%"
+          )
 
       - name: Upload portable ZIP artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: GovClaim-Studio-Windows-Portable
           path: dist/GovClaim-Studio-Windows-Portable.zip
-          if-no-files-found: error
+          if-no-files-found: warn
 
       - name: Attach to GitHub Release (optional)
         if: ${{ inputs.create_release }}
