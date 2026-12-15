@@ -5,7 +5,8 @@
 **Report date:** 2026-12-15 (UTC)
 **Verified Windows run:** GitHub Actions `windows-latest`, run `49528832141`,
 conclusion **success**, commit `01a12f3de797842cc4e469ef09e9030bc9ba7120`
-(first full green: run `49528181078` on `d27c60a`)
+(first full green: run `49528181078` on `d27c60a`; final report-tree green:
+run `49530001286` on `b56a9c4`)
 
 ---
 
@@ -69,7 +70,11 @@ publishing action and was deliberately left to an explicit user choice.
 
 The same facts are committed to the repository as
 `BUILD_INFO_WINDOWS.txt` (written by the CI run itself, message ends
-with `[skip ci]` so verification does not re-run).
+with `[skip ci]` so verification does not re-run). Every green run
+rebuilds the ZIP (build timestamp is embedded), so its SHA differs per
+run while each artifact is individually verified; the table above is
+run `49528832141`'s artifact, and `BUILD_INFO_WINDOWS.txt` always
+carries the latest green run's facts.
 
 **Excluded from the ZIP (verified programmatically in E2E step 0):**
 patient PDFs, generated claim PDFs, private test fixtures
@@ -252,8 +257,11 @@ user_data       : %LOCALAPPDATA%\GovClaimStudio
 encryption      : AES-256-GCM key wrapped by Windows DPAPI (CurrentUser)
 ```
 
-Source of truth in-repo: `BUILD_INFO_WINDOWS.txt` (updated by run
-`49528832141`). ZIP delivery: Actions artifact on that run (no release
+Source of truth in-repo: `BUILD_INFO_WINDOWS.txt` (refreshed by each
+green run — at report time: run `49530001286`, built
+2026-12-15 11:32:44Z, size 38,185,895 B, sha256
+`1838df9fe8db0775c88845eef6723934cb1f2d26eae060c584381ad81dbce401`).
+ZIP delivery: Actions artifact on the verifying run (no release
 created in this pass — see §2).
 
 ---
@@ -315,8 +323,10 @@ proven branch's `requirements-build.txt`, which the merge had dropped) →
 `49527234633` preservation tests failed on Windows-only CRLF checkout
 (`.gitattributes` had been dropped by the same merge) →
 `49528181078` **first full green** →
-`49528832141` **full green on the final commit** (raw docstring, no
-warning). Raw step outputs remain readable via the run's API
+`49528832141` **full green on the final code commit** (raw docstring,
+no warning) →
+`49530001286` **full green on the report commit** (suite 300 passed / 49
+skipped; e2e 17/17). Raw step outputs remain readable via the run's API
 annotations/job summary; raw log download hosts are blocked from this
 sandbox.
 
