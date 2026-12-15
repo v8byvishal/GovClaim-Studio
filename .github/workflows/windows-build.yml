@@ -35,6 +35,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   windows-portable:
@@ -169,6 +170,7 @@ jobs:
           TARGET_BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          trap 'echo "::error::Publish step failed with exit $? near line $LINENO"' ERR
           cd "$GITHUB_WORKSPACE"
           if [ -f release.flag ]; then
             # One-shot publish flag: attach the PINNED, already-verified
