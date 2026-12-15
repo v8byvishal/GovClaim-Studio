@@ -5,8 +5,8 @@
 **Status:** Complete — code, tests, documentation and release package
 produced. Awaiting review.
 
-ZIP SHA-256: `e8cd4f8a60fe7836c7eddd6614e3b41cb27c5a3498947fa55bff0dc221e99e1c`
-(103 entries, 3,144,319 bytes; sidecar
+ZIP SHA-256: `d1d9831571b44aa6b4cb786d3071fa793b1babe7d0bea826ebba98804afaa427`
+(103 entries, 3,144,733 bytes; sidecar
 `GovClaim-Studio-Release-Phase9.5.zip.sha256` committed alongside; the
 copy of this report inside the ZIP carries the `PENDING-SHA256`
 placeholder — Phase 8/9 packaging precedent)
@@ -163,6 +163,10 @@ Railway rates, no invented portal data.
 5. Test-side adaptations to PDF wrapping: phrase assertions use
    wrap-normalised text (`" ".join(split())`) because kv-grid cells and
    table cells wrap mid-phrase — no product behaviour changed.
+6. `tests/input_manifest.sha256` re-pinned for `README.md` after the
+   planned README expansion (the preservation test pins the
+   distributable inputs' digests; the starter HTML and source-PDF
+   digests are untouched).
 
 ## 7. Test inventory
 
@@ -218,7 +222,7 @@ Four operator guides added (plus this report):
 ## 9. Phase 9.5 release package
 
 * `GovClaim-Studio-Release-Phase9.5.zip` — **103 entries,
-  3,144,319 bytes**. Manifest = the tracked distributable tree at commit
+  3,144,733 bytes**. Manifest = the tracked distributable tree at commit
   time minus `tests/private/` (app sources incl. the 5 new Phase 9.5
   modules, static UI, `data/catalogue/cghs_rates.json`, requirements,
   `packaging/windows`, `tools`, `.github` workflow, `tests/` incl. the
@@ -229,7 +233,7 @@ Four operator guides added (plus this report):
   `output/`, `.git/`, `.venv/`, `__pycache__`, `data/*.json` runtime
   stores (`admin_pin` / `settings` / `rate_overrides` / `local_rates` /
   `railway_custom_codes`), and the ZIP itself.
-* ZIP SHA-256: `e8cd4f8a60fe7836c7eddd6614e3b41cb27c5a3498947fa55bff0dc221e99e1c` (3,144,319 bytes) — sidecar
+* ZIP SHA-256: `d1d9831571b44aa6b4cb786d3071fa793b1babe7d0bea826ebba98804afaa427` (3,144,733 bytes) — sidecar
   `GovClaim-Studio-Release-Phase9.5.zip.sha256` committed alongside.
 * Forbidden-content scan (performed on the final ZIP):
   * entry paths: 0 matches for `tests/private`, `PROJECT_INPUT_AUDIT`,
