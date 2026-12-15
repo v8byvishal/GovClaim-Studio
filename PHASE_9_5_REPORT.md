@@ -5,9 +5,10 @@
 **Status:** Complete — code, tests, documentation and release package
 produced. Awaiting review.
 
-ZIP SHA-256: `PENDING-SHA256`
-(sidecar `GovClaim-Studio-Release-Phase9.5.zip.sha256` committed alongside;
-the copy of this report inside the ZIP carries the `PENDING-SHA256`
+ZIP SHA-256: `e8cd4f8a60fe7836c7eddd6614e3b41cb27c5a3498947fa55bff0dc221e99e1c`
+(103 entries, 3,144,319 bytes; sidecar
+`GovClaim-Studio-Release-Phase9.5.zip.sha256` committed alongside; the
+copy of this report inside the ZIP carries the `PENDING-SHA256`
 placeholder — Phase 8/9 packaging precedent)
 
 ---
@@ -216,21 +217,35 @@ Four operator guides added (plus this report):
 
 ## 9. Phase 9.5 release package
 
-* `GovClaim-Studio-Release-Phase9.5.zip` — distributable manifest:
-  tracked distributable tree (app sources, static UI, catalogue data,
-  requirements, packaging/windows, tools, tests **excluding
-  `tests/private/`**, prior phase reports, this report, the four guides)
-  + the 5 new app modules + 8 new test files. Excludes `tests/private/`,
-  the five patient bill PDFs, `PROJECT_INPUT_AUDIT.md`, `output/`,
-  `.git/`, `.venv/`, `data/*.json` runtime state and the ZIP itself.
-* ZIP SHA-256: `PENDING-SHA256` (bytes: `PENDING-SIZE`) — sidecar
+* `GovClaim-Studio-Release-Phase9.5.zip` — **103 entries,
+  3,144,319 bytes**. Manifest = the tracked distributable tree at commit
+  time minus `tests/private/` (app sources incl. the 5 new Phase 9.5
+  modules, static UI, `data/catalogue/cghs_rates.json`, requirements,
+  `packaging/windows`, `tools`, `.github` workflow, `tests/` incl. the
+  8 new focused modules, prior phase reports, the four guides, this
+  report) — i.e. Phase 9's manifest convention extended with everything
+  distributable that landed since. Excluded: `tests/private/` (11
+  files), the five patient bill PDFs, `PROJECT_INPUT_AUDIT.md`,
+  `output/`, `.git/`, `.venv/`, `__pycache__`, `data/*.json` runtime
+  stores (`admin_pin` / `settings` / `rate_overrides` / `local_rates` /
+  `railway_custom_codes`), and the ZIP itself.
+* ZIP SHA-256: `e8cd4f8a60fe7836c7eddd6614e3b41cb27c5a3498947fa55bff0dc221e99e1c` (3,144,319 bytes) — sidecar
   `GovClaim-Studio-Release-Phase9.5.zip.sha256` committed alongside.
-* Forbidden-content scan: entry-name scan confirms no `tests/private/`
-  entries, no `PROJECT_INPUT_AUDIT.md`, no patient bill PDFs, no
-  `data/*.json` runtime stores; content grep of the ZIP finds none of
-  the private filenames. (The Phase 9 27-patient-name probe scan could
-  not be reproduced here — the real bills are absent from this
-  workspace; recorded honestly rather than claimed.)
+* Forbidden-content scan (performed on the final ZIP):
+  * entry paths: 0 matches for `tests/private`, `PROJECT_INPUT_AUDIT`,
+    patient bill filenames (`35394.pdf`, `39538(1).pdf`, `43252.pdf`,
+    `43514.pdf`, `44061.pdf`), runtime `data/*.json` stores,
+    `__pycache__`, `.venv`;
+  * content probes: the only occurrences of those tokens are exclusion
+    rules in `.gitignore` and references inside the phase reports (the
+    same documents Phase 9 shipped) — no private file is present as an
+    entry or as embedded content;
+  * the tracked `data/catalogue/cghs_rates.json` (676,399 bytes) is
+    intentionally included — it is the official source catalogue, not
+    runtime state.
+  (The Phase 9 27-patient-name probe scan could not be reproduced here
+  — the real bills are absent from this workspace; recorded honestly
+  rather than claimed.)
 
 ## 10. Known blockers (unchanged)
 
