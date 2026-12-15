@@ -1,0 +1,4 @@
+# Phase 10: never convert line endings on checkout — the preservation
+# tests hash these files against tests/input_manifest.sha256, and the
+# Windows CI runner must see byte-identical files.
+* -text
