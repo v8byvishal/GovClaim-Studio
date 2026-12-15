@@ -1,9 +1,11 @@
 # PHASE 9.6 REPORT — Multi-Hospital Extraction + Standard Government Bill
 
-ZIP SHA-256: `PENDING-SHA256`
-(the copy of this report inside the ZIP carries this placeholder; the
-sidecar `GovClaim-Studio-Release-Phase9.6.zip.sha256` is committed
-alongside — Phase 8/9 packaging precedent)
+ZIP: `GovClaim-Studio-Release-Phase9.6.zip` — **119 entries,
+3,200,935 bytes**. ZIP SHA-256:
+`c701509bb2892dd6844ec1c400e6d5c2456daacd8640d4219648b49f84cc9542`
+(sidecar `GovClaim-Studio-Release-Phase9.6.zip.sha256` committed
+alongside; the copy of this report inside the ZIP carries the
+`PENDING-SHA256` placeholder — Phase 8/9 packaging precedent)
 
 **Branch:** `arena/fc407af1-govclaim-studio` (continues from Phase 9.5, commit `9ef5774`)
 **Date:** 2026-12-11
