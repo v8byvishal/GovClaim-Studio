@@ -57,9 +57,23 @@ jobs:
 
       - name: Create venv + install dependencies
         run: |
-          python -m venv .venv
-          .venv\Scripts\python.exe -m pip install --upgrade pip
-          .venv\Scripts\python.exe -m pip install -r requirements.txt -r packaging\windows\requirements-build.txt
+          set RC=0
+          python --version > venv_step_out.txt 2>&1
+          if errorlevel 1 set RC=1
+          where python >> venv_step_out.txt 2>&1
+          python -m venv .venv >> venv_step_out.txt 2>&1
+          if errorlevel 1 set RC=1
+          if "%RC%"=="0" .venv\Scripts\python.exe -m pip install --upgrade pip >> venv_step_out.txt 2>&1
+          if errorlevel 1 set RC=1
+          if "%RC%"=="0" .venv\Scripts\python.exe -m pip install -r requirements.txt -r packaging\windows\requirements-build.txt >> venv_step_out.txt 2>&1
+          if errorlevel 1 set RC=1
+          type venv_step_out.txt
+          echo. >> "%GITHUB_STEP_SUMMARY%"
+          echo ### Step: venv + install >> "%GITHUB_STEP_SUMMARY%"
+          echo ``` >> "%GITHUB_STEP_SUMMARY%"
+          type venv_step_out.txt >> "%GITHUB_STEP_SUMMARY%"
+          echo ``` >> "%GITHUB_STEP_SUMMARY%"
+          exit /b %RC%
 
       - name: Test suite (Linux-equivalent gate, run on Windows)
         run: |
