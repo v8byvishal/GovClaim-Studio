@@ -1,7 +1,7 @@
 GovClaim Studio - Windows portable build information
 ====================================================
-built_utc        : 2026-12-15 15:55:13Z
-git_commit       : 472b0adff8de032330a8137ba1fb56c865d41942
+built_utc        : 2026-12-16 08:41:07Z
+git_commit       : 9cc80663a42294b19d1f2ca68db297d363cee0f2
 python           : 3.13.17 (AMD64)
 pyinstaller      : 6.22.3
 mode             : onedir (console)
@@ -10,6 +10,6 @@ bind_address     : 127.0.0.1 only
 user_data        : %LOCALAPPDATA%\GovClaimStudio
 encryption       : AES-256-GCM key wrapped by Windows DPAPI (CurrentUser)
 zip_name        : GovClaim-Studio-Windows-Portable.zip
-zip_size_bytes  : 38200286
-zip_sha256      : 1b3d7895c21a6289d276e2ba4d2b60135c0360de36dbddc7a1c0056cdf13b7fd
+zip_size_bytes  : 38204488
+zip_sha256      : af8833a2a44928c6639a6d2a1040782608e8044d74c671eb5e433110cdb1d183
 zip_entries     : 653
