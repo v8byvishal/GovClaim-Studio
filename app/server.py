@@ -561,31 +561,63 @@ class Handler(BaseHTTPRequestHandler):
             _cat = (self.ctx.railway_catalogue if _scheme == "railway"
                     else self.ctx.cghs_catalogue)
             claim = build_claim(payload, catalogue=_cat)
-            # Phase 7: a save that OMITS these keys must not wipe decisions,
-            # mappings or bill-sheet rows already recorded on the stored
-            # claim (the UI resends them when loaded; API clients may not).
-            # Same-scheme claims only — a claim id from another scheme
-            # never loads.
-            if claim.claim_id and ("duplicate_decisions" not in payload
-                                   or "rate_mappings" not in payload
-                                   or "bill_rows" not in payload):
+
+            # --- HFOS-style saved-bill revisions --------------------------
+            # A payload claim_id that resolves to an existing SAME-SCHEME
+            # claim updates it in place: the claim_id and the original
+            # created_at stay unchanged, `revision` increments by one and
+            # the previous document is appended to `revision_history`
+            # (audit trail; the snapshot strips its own history so the
+            # chain never nests). No id / unknown id / an id belonging to
+            # the other scheme → a NEW claim: a cross-scheme id can never
+            # load the other scheme's document, and repeated saves of one
+            # bill never duplicate it in Saved Bills.
+            prior = None
+            req_id = payload.get("claim_id")
+            if isinstance(req_id, str) and req_id.strip():
                 try:
-                    prior = self.ctx.store.load(claim.scheme, claim.claim_id)
+                    prior = self.ctx.store.load(_scheme, req_id.strip())
                 except Exception:
                     prior = None
-                if prior is not None:
-                    if "duplicate_decisions" not in payload:
-                        claim.duplicate_decisions = prior.duplicate_decisions
-                    if "rate_mappings" not in payload:
-                        claim.rate_mappings = prior.rate_mappings
-                    if "bill_rows" not in payload:
-                        claim.bill_rows = prior.bill_rows
+            if prior is not None:
+                claim.claim_id = prior.claim_id
+                claim.created_at = prior.created_at
+                claim.revision = (prior.revision or 1) + 1
+                snap = prior.to_dict()
+                snap.pop("revision_history", None)
+                claim.revision_history = list(
+                    prior.revision_history or []) + [{
+                        "revision": prior.revision or 1,
+                        "saved_at": prior.updated_at,
+                        "snapshot": snap,
+                    }]
+                # Phase 7 (generalized): any claim field the payload never
+                # carries keeps its stored value — duplicate decisions,
+                # rate mappings, bill-sheet rows, line items, … Fields
+                # the payload DOES carry are explicit, including clears
+                # (an empty portal_raw is a decision about THIS save).
+                provided = set(payload)
+                if "portal_raw" in payload:
+                    provided.add("portal_paste")
+                for fname in claim.__dataclass_fields__:
+                    if fname in provided:
+                        continue
+                    if fname in ("claim_id", "created_at", "updated_at",
+                                 "revision", "revision_history",
+                                 "source_conflicts", "rate_catalogue_status"):
+                        continue   # meta / recomputed on every save
+                    setattr(claim, fname, getattr(prior, fname))
+                # Status transitions happen outside data saves — a re-save
+                # never resets draft/ready/generated back to draft.
+                claim.status = prior.status
             path = self.ctx.store.save(claim)
             self._send_json({
                 "saved": True,
                 "claim_id": claim.claim_id,
                 "scheme": claim.scheme,
                 "status": claim.status,
+                "revision": claim.revision,
+                "created_at": claim.created_at,
                 "file": str(path.name),
                 "source_conflicts": claim.source_conflicts,
             }, 201)

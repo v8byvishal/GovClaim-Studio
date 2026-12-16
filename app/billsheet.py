@@ -330,6 +330,22 @@ def compute_rows(rows: list, *, scheme: str, catalogue) -> dict:
     out_rows = [compute_row(r if isinstance(r, dict) else {}, index=i,
                             scheme=scheme, catalogue=catalogue)
                 for i, r in enumerate(rows)]
+    # Duplicate code detection (HFOS handleDuplicateCodeEntry): HFOS MERGES
+    # the quantities into one row at Load-Into-Bill time — this engine never
+    # merges silently. Every repeated code keeps its own row (and its own
+    # price); the repeat is flagged as an issue instead.
+    first_seen: dict = {}
+    for r in out_rows:
+        key = str(r.get("code") or "").strip()
+        if not key:
+            continue
+        if key in first_seen:
+            r["issues"] = list(r.get("issues") or []) + [
+                f"duplicate code — already used at row "
+                f"{first_seen[key] + 1}; rows stay separate and both are "
+                "priced (never merged silently)"]
+        else:
+            first_seen[key] = r["index"]
     counts = {
         "ok": 0, "code_not_found": 0, "rate_pending": 0,
         "invalid_qty": 0, "invalid_rate": 0, "amount_mismatch": 0,

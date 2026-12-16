@@ -47,14 +47,25 @@ MAPPING_STATUS = "awaiting_sample"
 SCALAR_CONFLICT_PAIRS: list = []
 
 _MONEY_CELL = re.compile(r"^-?[\d,]+(?:\.\d{1,2})?$")
-_HEADER_DESC = re.compile(r"description|service name|procedure|item name", re.I)
-_HEADER_AMT = re.compile(r"amount|rate|qty|quantity", re.I)
-_COL_CODE = re.compile(r"code|id|sl\.?\s*no", re.I)
+# Description is an GovClaim-only evidence column — HFOS has no header
+# alias for it (the particular comes from the code lookup at bill time).
 _COL_DESC = re.compile(r"description|service name|procedure|item name", re.I)
-_COL_QTY = re.compile(r"qty|quantity", re.I)
-_COL_RATE = re.compile(r"rate|tariff", re.I)
-_COL_AMT = re.compile(r"amount|total", re.I)
-_COL_ADJ = re.compile(r"adj|adjust", re.I)
+
+# HFOS HEADER_ALIASES — canonical, transcribed from
+# hfos_reference/Source_Code/CGHS_Billing_Suite_Pro.html (sha c0b9af7d…).
+_HEADER_ALIASES = {
+    "code": ("package code", "cghs code", "code", "procedure code",
+             "hbp code", "item code"),
+    "cost": ("procedure cost", "rate", "package rate", "unit cost", "cost",
+             "package cost per unit"),
+    "qty": ("quantity", "qty", "no. of units", "units"),
+    "adjFactor": ("adj factor", "adjustment factor", "adj. factor", "factor",
+                  "discount factor", "weightage"),
+    "totalAmount": ("total amount", "total amt", "amount", "net amount",
+                    "final amount", "package amount", "total"),
+}
+# HFOS: pure numbering lines (S.No / No.) are never rows.
+_S_NO = re.compile(r"^(no\.?|s\.?no)$", re.I)
 
 _ROW_NOTE = ("heuristic candidate row — unvalidated (no real CGHS portal "
              "sample available); review before production use")
@@ -63,15 +74,51 @@ _ROW_NOTE = ("heuristic candidate row — unvalidated (no real CGHS portal "
 # ---------------------------------------------------------------------------
 # Parsing
 # ---------------------------------------------------------------------------
+def _normalize_cell(s) -> str:
+    """HFOS ``normalizeCell``: strip invisibles, collapse inner
+    whitespace, trim. Applied to CELLS only — the source line itself is
+    kept byte-exact as evidence."""
+    s = re.sub(r"[\u00A0\u200B]", " ", str(s or ""))
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def _split_cells(line: str) -> list:
-    """HFOS ``splitLine``: tabs, else 2+ spaces, else pipes."""
-    if "\t" in line:
-        return line.split("\t")
-    if re.search(r"\s{2,}", line):
-        return re.split(r"\s{2,}", line)
-    if "|" in line:
-        return line.split("|")
-    return [line]
+    """HFOS ``splitLine`` (exact fall-through): tabs → (if fewer than 5
+    cells) 2+ spaces → (if fewer than 5) pipes; every cell normalized."""
+    cells = line.split("\t")
+    if len(cells) < 5:
+        cells = re.split(r"\s{2,}", line)
+    if len(cells) < 5:
+        cells = re.split(r"\s*\|\s*", line)
+    return [_normalize_cell(c) for c in cells]
+
+
+def _hdr_key(s) -> str:
+    return re.sub(r"[.\-_]", "", _normalize_cell(s).lower())
+
+
+def _looks_like_header_cell(cell, aliases) -> bool:
+    """HFOS ``looksLikeHeaderCell``: exact or substring after stripping
+    punctuation from both sides."""
+    c = _hdr_key(cell)
+    if not c:
+        return False
+    return any(c == _hdr_key(a) or _hdr_key(a) in c for a in aliases)
+
+
+def _detect_header_map(cells) -> Optional[dict]:
+    """HFOS ``detectHeaderMap``: per cell, the first matching field wins;
+    a header needs ``code`` plus at least one of cost / qty / totalAmount."""
+    hmap: dict = {}
+    for idx, cell in enumerate(cells):
+        for field in ("code", "cost", "qty", "adjFactor", "totalAmount"):
+            if _looks_like_header_cell(cell, _HEADER_ALIASES[field]):
+                hmap[field] = idx
+                break
+    if "code" in hmap and ("cost" in hmap or "qty" in hmap
+                           or "totalAmount" in hmap):
+        return hmap
+    return None
 
 
 # HFOS `looksLikeCode()` — gate for the positional (no-header) row shapes:
@@ -83,6 +130,20 @@ def looks_like_code(token) -> bool:
     return bool(_CODE_LIKE.match(str(token or "").strip()))
 
 
+_DIGIT_CODE = re.compile(r"^\d{4,12}$")
+
+
+def _gate_pass(token) -> bool:
+    """Row gate = the canonical HFOS ``looksLikeCode`` pattern OR a pure
+    4–12 digit code (HSN-style, e.g. 30049099). HFOS skips digit-only
+    codes; GovClaim retains them as evidenced low-confidence rows — the
+    same retain-and-flag policy used for every non-canonical line, and
+    the compute step still refuses any code without an approved source.
+    """
+    t = str(token or "").strip()
+    return looks_like_code(t) or bool(_DIGIT_CODE.match(t))
+
+
 def _clean_money(text: str) -> Optional[Decimal]:
     cleaned = re.sub(r"[₹,\s]", "", text)
     if cleaned in ("", "-", "."):
@@ -91,6 +152,55 @@ def _clean_money(text: str) -> Optional[Decimal]:
         return Decimal(cleaned)
     except InvalidOperation:
         return None
+
+
+def _guess_row(cells: list) -> Optional[dict]:
+    """HFOS ``guessRowFromCells`` — a code-like cell plus at least two
+    numeric cells. Money stays Decimal here (HFOS multiplies floats; for
+    clean inputs the values are identical, and Decimal never drifts)."""
+    code_idx = next((i for i, c in enumerate(cells) if looks_like_code(c)),
+                    -1)
+    if code_idx < 0:
+        return None
+    numeric_idx = [
+        i for i, c in enumerate(cells)
+        if i != code_idx
+        and re.fullmatch(r"[\d,.]+", re.sub(r"[₹\s\u00A0]", "", c))
+    ]
+    pct_idx = next((i for i, c in enumerate(cells) if "%" in c), -1)
+    if len(numeric_idx) < 2:
+        return None
+    cost_raw = cells[numeric_idx[0]]
+    qty_raw = cells[numeric_idx[1]]
+    cost = _clean_money(cost_raw) or Decimal("0")
+    qty = _clean_money(qty_raw) or Decimal("0")
+    adj = cells[pct_idx] if pct_idx >= 0 else "100%"
+    if len(numeric_idx) >= 3:
+        total_raw = cells[numeric_idx[-1]]
+        total = _clean_money(total_raw) or Decimal("0")
+    else:
+        total_raw = None                       # derived: cost × qty
+        total = cost * qty
+    return {"code": cells[code_idx], "cost_raw": cost_raw,
+            "qty_raw": qty_raw, "adj": adj, "total": total,
+            "total_raw": total_raw}
+
+
+def _guess_candidate(guess: dict) -> dict:
+    """Row candidate built from a ``_guess_row`` result (the particular
+    is resolved later from the code, never invented here)."""
+    amount_raw = (guess["total_raw"]
+                  if guess["total_raw"] is not None
+                  else str(guess["total"]))
+    return {
+        "code": guess["code"],
+        "description": "",
+        "qty": guess["qty_raw"],
+        "rate": guess["cost_raw"],
+        "adj_factor": guess["adj"],
+        "amount_raw": amount_raw,
+        "amount_dec": guess["total"],
+    }
 
 
 def parse_portal(raw: str) -> dict:
@@ -129,8 +239,7 @@ def parse_portal(raw: str) -> dict:
 
     header_pos = -1
     for idx, row in enumerate(matrix):
-        if any(_HEADER_DESC.search(c) for c in row) and \
-                any(_HEADER_AMT.search(c) for c in row):
+        if len(row) >= 2 and _detect_header_map(row) is not None:
             header_pos = idx
             break
 
@@ -138,100 +247,145 @@ def parse_portal(raw: str) -> dict:
             "amount": -1, "adj": -1}
     start = 0
     if header_pos >= 0:
-        h = [c.lower() for c in matrix[header_pos]]
-        cols["code"] = next((i for i, c in enumerate(h) if _COL_CODE.search(c)), -1)
+        hmap = _detect_header_map(matrix[header_pos]) or {}
+        used = set(hmap.values())
+        cols["code"] = hmap.get("code", -1)
+        cols["qty"] = hmap.get("qty", -1)
+        cols["rate"] = hmap.get("cost", -1)
+        cols["amount"] = hmap.get("totalAmount", -1)
+        cols["adj"] = hmap.get("adjFactor", -1)
+        # GovClaim-only evidence column: the description cell, never one
+        # already claimed by the HFOS field map (e.g. "Procedure Cost").
         cols["description"] = next(
-            (i for i, c in enumerate(h) if _COL_DESC.search(c)), -1)
-        cols["qty"] = next((i for i, c in enumerate(h) if _COL_QTY.search(c)), -1)
-        cols["rate"] = next((i for i, c in enumerate(h) if _COL_RATE.search(c)), -1)
-        cols["amount"] = next((i for i, c in enumerate(h) if _COL_AMT.search(c)), -1)
-        cols["adj"] = next((i for i, c in enumerate(h) if _COL_ADJ.search(c)), -1)
+            (i for i, c in enumerate(matrix[header_pos])
+             if i not in used and _COL_DESC.search(c)), -1)
         start = header_pos + 1
         lines[view[header_pos][0]]["status"] = "header"
 
     rows: list = []
     consumed_view_idx: set = set()
-    for vi in range(start, len(matrix)):
-        cells = matrix[vi]
-        if len(cells) < 2:
-            continue
 
-        def get(idx, fallback=""):
-            return cells[idx].strip() if 0 <= idx < len(cells) else fallback
-
-        # --- HFOS positional layouts (apply ONLY when no header was found) --
-        # >=9 cells → {code:1, cost:3, qty:5, adj:7, total:8};
-        # exactly 5 cells → {code:0, cost:1, qty:2, adj:3, total:4}.
-        # The code cell must look like a code (HFOS final gate); any other
-        # shape keeps the legacy headerless fallback below untouched.
-        if header_pos < 0:
-            shape = None
-            if len(cells) >= 9 and looks_like_code(cells[1]):
-                shape = (1, 3, 5, 7, 8, "9-column portal paste")
-            elif len(cells) == 5 and looks_like_code(cells[0]):
-                shape = (0, 1, 2, 3, 4, "5-column paste")
-            if shape:
-                ci, ri, qi, ai, ti, layout = shape
-                amount_raw = cells[ti].strip()
-                amount_dec = _clean_money(amount_raw)
-                if amount_dec is not None:
-                    orig_i = view[vi][0]
-                    ln = lines[orig_i]
-                    ln["status"] = "row"
-                    ln["row_index"] = len(rows)
-                    consumed_view_idx.add(vi)
-                    rows.append({
-                        "code": cells[ci].strip(),
-                        # The paste carries no particular for positional
-                        # layouts — it is resolved from the code at bill
-                        # time (HFOS masterRateOf), never invented here.
-                        "description": "",
-                        "qty": cells[qi].strip(),
-                        "rate": cells[ri].strip(),
-                        "adj_factor": cells[ai].strip(),
-                        "amount_raw": amount_raw,
-                        "amount": float(amount_dec),
-                        "line": ln["n"],
-                        "source_text": ln["text"],
-                        "confidence": "low",
-                        "review": True,
-                        "note": (f"positional layout ({layout}) — particular "
-                                 "resolved from the code at bill time"),
-                    })
-                    continue
-
-        numeric = [c for c in cells
-                   if _MONEY_CELL.match(c.replace("₹", "").replace(" ", ""))]
-        if cols["description"] >= 0:
-            desc = get(cols["description"])
-        else:
-            desc = (" ".join(cells[1:-2]).strip()
-                    if len(cells) > 1 else cells[0]).strip()
-        amount_raw = get(cols["amount"],
-                         numeric[-1] if numeric else "")
-        amount_dec = _clean_money(amount_raw)
-        if not desc or amount_dec is None:
-            continue
-
+    def _emit(vi: int, cand: dict, note: str) -> None:
+        """Append a candidate row when it passes the row gate
+        (``_gate_pass``). Anything failing the gate stays retained as an
+        ``unrecognized`` line — never dropped, never guessed into a row."""
+        code = str(cand.get("code") or "").strip()
+        if not _gate_pass(code):
+            return
         orig_i = view[vi][0]
         ln = lines[orig_i]
         ln["status"] = "row"
         ln["row_index"] = len(rows)
         consumed_view_idx.add(vi)
         rows.append({
-            "code": get(cols["code"], cells[0]),
-            "description": desc,
-            "qty": get(cols["qty"], ""),
-            "rate": get(cols["rate"], ""),
-            "adj_factor": get(cols["adj"], ""),
-            "amount_raw": amount_raw,
-            "amount": float(amount_dec),
+            "code": code,
+            "description": str(cand.get("description") or ""),
+            "qty": str(cand.get("qty") or ""),
+            "rate": str(cand.get("rate") or ""),
+            "adj_factor": str(cand.get("adj_factor") or ""),
+            "amount_raw": cand["amount_raw"],
+            "amount": float(cand["amount_dec"]),
             "line": ln["n"],
             "source_text": ln["text"],
             "confidence": "low",
             "review": True,
-            "note": _ROW_NOTE,
+            "note": note,
         })
+
+    for vi in range(start, len(matrix)):
+        text = view[vi][1]
+        cells = matrix[vi]
+        cand: Optional[dict] = None
+        note = ""
+
+        if len(cells) >= 2:
+            def get(idx, fallback=""):
+                return cells[idx] if 0 <= idx < len(cells) else fallback
+
+            # HFOS: pure numbering lines (S.No / No.) are never rows —
+            # the line itself stays retained as evidence.
+            if _S_NO.match(cells[0]):
+                continue
+
+            if header_pos >= 0:
+                # Header row follows the mapped columns. The particular
+                # is resolved from the code at bill time when no
+                # description column exists (HFOS has no description
+                # alias at all); an unparseable amount keeps the line
+                # as retained evidence instead of faking 0.00.
+                numeric = [c for c in cells
+                           if _MONEY_CELL.match(
+                               c.replace("₹", "").replace(" ", ""))]
+                amount_raw = (get(cols["amount"])
+                              or (numeric[-1] if numeric else ""))
+                amount_dec = _clean_money(amount_raw)
+                if amount_dec is None:
+                    continue
+                cand = {
+                    "code": get(cols["code"]),
+                    "description": (get(cols["description"])
+                                    if cols["description"] >= 0 else ""),
+                    "qty": get(cols["qty"]),
+                    "rate": get(cols["rate"]),
+                    "adj_factor": get(cols["adj"]),
+                    "amount_raw": amount_raw,
+                    "amount_dec": amount_dec,
+                }
+                note = _ROW_NOTE
+            else:
+                # HFOS positional layouts (no header): >=9 cells →
+                # {code:1, cost:3, qty:5, adj:7, total:8}; exactly 5 →
+                # {code:0, cost:1, qty:2, adj:3, total:4}. Built
+                # unconditionally — the code-like gate runs in _emit.
+                if len(cells) >= 9:
+                    ci, ri, qi, ai, ti = 1, 3, 5, 7, 8
+                    layout = "9-column portal paste"
+                elif len(cells) == 5:
+                    ci, ri, qi, ai, ti = 0, 1, 2, 3, 4
+                    layout = "5-column paste"
+                else:
+                    ci = -1
+                if ci >= 0:
+                    amount_raw = cells[ti]
+                    amount_dec = _clean_money(amount_raw)
+                    if amount_dec is not None:
+                        cand = {
+                            "code": cells[ci],
+                            # Particular resolved from the code at bill
+                            # time (HFOS masterRateOf) — the paste never
+                            # carries it for positional layouts.
+                            "description": "",
+                            "qty": cells[qi],
+                            "rate": cells[ri],
+                            "adj_factor": cells[ai],
+                            "amount_raw": amount_raw,
+                            "amount_dec": amount_dec,
+                        }
+                        note = (f"positional layout ({layout}) — particular "
+                                "resolved from the code at bill time")
+                if cand is None:
+                    guess = _guess_row(cells)
+                    if guess is not None:
+                        cand = _guess_candidate(guess)
+                        note = ("guessed layout (HFOS guessRowFromCells) — "
+                                "particular resolved from the code at bill "
+                                "time")
+
+        if cand is None and len(cells) < 2 and " " in text:
+            # HFOS single-space fallback when the split yielded one cell
+            single = [c for c in (_normalize_cell(x)
+                                  for x in text.split(" ")) if c]
+            if len(single) >= 2:
+                guess = _guess_row(single)
+                if guess is not None:
+                    cand = _guess_candidate(guess)
+                    note = ("guessed layout (HFOS guessRowFromCells, "
+                            "single-space split) — particular resolved "
+                            "from the code at bill time")
+
+        if cand is None:
+            continue                        # retained as unrecognized
+        _emit(vi, cand, note)
 
     # header line (if any) and unconsumed non-empty lines -> retained
     unrecognized: list = []

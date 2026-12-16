@@ -349,6 +349,12 @@ class ClaimDocument:
     scheme: str
     claim_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     status: str = "draft"           # draft | ready | generated (later phases)
+    # HFOS-style saved-bill revisions: re-saving an OPEN bill keeps the
+    # same claim_id and created_at, bumps `revision` by one, and appends
+    # the previous document (snapshot minus its history) to
+    # `revision_history` — every prior revision stays reviewable.
+    revision: int = 1
+    revision_history: list = field(default_factory=list)  # list[dict]
     created_at: str = field(default_factory=_now_iso)
     updated_at: str = field(default_factory=_now_iso)
     title: str = ""

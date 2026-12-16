@@ -723,6 +723,21 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
       pageEl(scheme).querySelectorAll('select').forEach(x=>x.selectedIndex=0);
       el(scheme,'pdfMeta').hidden=true;const npp=el(scheme,'portalPreview');if(npp)npp.style.display='none';const npt=el(scheme,'portalTotal');if(npt)npt.textContent='—';
       el(scheme,'pdfTitle').textContent='Choose or drop a hospital PDF';el(scheme,'pdfStatus').textContent='No file selected';toast('New blank claim workspace ready.');
+      /* Revision workflow: a new bill starts with NO current claim id and
+         no carried-over sheet / decisions — the next save creates a NEW
+         claim instead of updating the previous one (no Save-as-New
+         ambiguity: repeated saves of the open bill keep updating it). */
+      if(scheme==='cghs'){
+        dupState.claimId=null; dupState.decisions=[]; dupState.analysis=null; dupState.ack={};
+        rateState.claimId=null; rateState.mappings=[]; rateState.analysis=null;
+        xwState.imports=[]; xwState.selectedKey=null; xwState.selectedCode=null;
+        draftState.cghs.corrections=[]; draftState.cghs.conflicts=[];
+        portalState.cghs.parsed=null; portalState.cghs.corrections=[];
+        if(window.GCSX&&window.GCSX.setSheetRows) window.GCSX.setSheetRows([]);
+      }else{
+        rwState.claimId=null; rwState.dupDecisions=[]; rwState.mappings=[];
+        rwState.manualItems=[]; rwState.corrections=[]; rwState.voids=[];
+      }
     });
     el(scheme,'previewClaim').addEventListener('click',async()=>{
       if(!window.GCSX||!window.GCSX.api||!window.GCSX.claimIdFor){toast('PDF service not ready yet.');return;}
@@ -2429,6 +2444,10 @@ tr.row-review td:last-child::after{content:" ⚠";color:#d9a441}
       const corrections = history.concat(liveCorr.filter(c=>!seen.has(String(c.field)+'|'+String(c.original==null?'':c.original)+'|'+String(c.value==null?'':c.value))));
       const payload = {
         scheme,
+        /* HFOS-style revisions: re-saving the OPEN bill sends its claim
+           id so the server updates the same claim (revision +1); with no
+           current id the save creates a new claim. */
+        claim_id: (window.GCSX.claimIdFor && window.GCSX.claimIdFor(scheme)) || undefined,
         /* Phase 9: claim names never expose patient identifiers. */
         title: (scheme==='cghs'?'CGHS draft':'Railway draft'),
         ward_category: wardBtn ? wardBtn.getAttribute('data-ward') : 'semi',

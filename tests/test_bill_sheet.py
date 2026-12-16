@@ -162,17 +162,15 @@ def test_header_layout_still_wins_over_positional():
     assert row["adj_factor"] == ""          # no adj column in this header
 
 
-def test_non_codelike_headerless_line_keeps_legacy_fallback():
+def test_non_codelike_headerless_line_is_retained_not_dropped():
     from app.portal import parse_portal
-    # no header, cells[0] not code-like → the pre-existing headerless
-    # fallback still runs (qty/rate stay empty, note is the heuristic one)
+    # HFOS gate parity: a line whose "code" is not code-like is NOT a
+    # row (guessRowFromCells returns null) — but GovClaim retains it as
+    # unrecognized evidence instead of silently discarding it.
     doc = parse_portal("abc\t1\t2\t3\t4")
-    assert doc["row_count"] == 1
-    row = doc["rows"][0]
-    assert row["code"] == "abc"
-    assert row["qty"] == "" and row["rate"] == ""
-    assert row["amount_raw"] == "4"
-    assert "heuristic candidate" in (row["note"] or "")
+    assert doc["row_count"] == 0
+    assert doc["parse_status"] == "no_rows"
+    assert any("abc" in u["text"] for u in doc["unrecognized"])
 
 
 def test_pipe_separated_line_splits_like_hfos_splitline():

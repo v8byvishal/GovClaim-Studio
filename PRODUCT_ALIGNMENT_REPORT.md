@@ -302,3 +302,96 @@ Every lookup shows its source tier (`user` / `override` / `local_fixed` / `local
 | `PRODUCT_ALIGNMENT_REPORT.md` | this §8 |
 
 Untouched by design: encryption/storage, extraction, duplicate guards, scheme isolation, all existing endpoints, and every existing test (0 modified).
+
+---
+
+## Round 2 — saved-bill revisions, HFOS parser parity, UI verification
+
+### 8.9 Saved-bill revision behaviour (implemented)
+
+Restored the HFOS edit-a-saved-bill workflow end to end:
+
+| Behaviour | Result |
+|---|---|
+| New bill (no `claim_id`) → one claim, `revision = 1` | ✅ implemented + tested |
+| Open preserves claim id; save with `claim_id` updates the SAME claim | ✅ implemented + tested |
+| `revision` increments by 1 on every re-save | ✅ (`revision` + `created_at` added to the 201 response) |
+| Original `created_at` and claim reference unchanged | ✅ asserted byte-stable across re-saves |
+| Previous revision + audit history retained | ✅ `revision_history[] = {revision, saved_at, snapshot}` (snapshot strips its own history — no nesting) |
+| Saved Bills shows ONE entry on repeated saves | ✅ asserted (list endpoint, 3-save test) |
+| Fields absent from the payload keep their stored values (Phase-7 generalize) | ✅ duplicate decisions, rate mappings, bill rows, patient, … |
+| `status` never reset by a data save | ✅ preserved from the stored claim |
+| Unknown `claim_id` / `claim_id` from the OTHER scheme → fresh claim | ✅ scheme isolation asserted (the CGHS document stays untouched) |
+| Explicit clears still work (e.g. empty `bill_rows`, empty `portal_raw`) | ✅ key presence = deliberate decision |
+| Save-as-New as a separate deliberate action | ✅ **no accidental duplicate path**: the UI sends `claim_id` only via `claimIdFor`; **＋ New claim** clears the current ids + carried sheet/decisions; no `saveAsNew`/`Save as New` control exists anywhere in the shipped page |
+
+UI wiring (static-verified): `GCSX.saveDraft` now sends `claim_id: claimIdFor(scheme)`; the New-claim handler clears `dupState.claimId` / `rateState.claimId` / `rwState.claimId` + carried decisions/mappings/sheet rows so the next save creates a new claim instead of updating the previous one.
+
+**Regression:** `tests/test_saved_bill_revisions.py` — the 10-step flow (create → record id → open → change qty → save → same id → revision +1 → one Saved Bills entry → previous values + history → restart & reopen on the same data directory), plus third-save history growth, cross-scheme isolation, unknown-id, omitted-keys preservation, legacy document defaults, and the UI statics. **8 tests, all passing.**
+
+### 8.10 Portal parser compatibility (verified against the HFOS source)
+
+`app/portal.py` was reworked to the canonical HFOS functions extracted from `hfos_reference/Source_Code/CGHS_Billing_Suite_Pro.html` (`splitLine`, `normalizeCell`, `looksLikeHeaderCell`, `detectHeaderMap`, `HEADER_ALIASES`, `looksLikeCode`, `guessRowFromCells`, `parsePastedText`): exact 5-field alias lists, the tab → 2+ spaces → pipes fall-through with per-cell normalization, the header rule (code ∧ cost|qty|total), positional ≥9 → (1,3,5,7,8) and ==5 → (0,1,2,3,4) built unconditionally with the code-like gate, the single-space guess fallback, S.No/`no.` skip, and the OCR substitution set.
+
+**Parity harness:** `tests/test_hfos_parser_parity.py` contains a line-by-line **transcription of the real HFOS parser** (`_hfos_parse`, floats on purpose) and compares it field-by-field (Decimal vs IEEE-754 float, amounts to the paisa) against ours on SYNTHETIC fixtures:
+
+| Fixture / property | Result |
+|---|---|
+| Header paste (Code\|Description\|Qty\|Rate\|Amount) | ✅ parity (2 rows, portal total 355.00) |
+| HFOS-style header with Adj Factor column (50%) | ✅ parity; 250.00 × (2 × 50%) = 250.00 |
+| Positional 9-column | ✅ parity (120.00 / 3 / 100% / 360.00) |
+| Positional 5-column | ✅ parity (45.00 / 4 / 180.00) |
+| Tab-separated data (≥5 cells — the HFOS fall-through keeps tabs only then; both parsers reject shorter tab lines identically) | ✅ parity |
+| Pipe-separated | ✅ parity |
+| Adjustment-factor column (N%, plain, >1, bad, 0) | ✅ parity at normalize level; divergence at compute: ours flags `INVALID QTY` for ≤0 instead of silently multiplying the row away |
+| Code-like validation (non-code / `??` / short serials) | ✅ both produce no row; GovClaim retains the line as evidence, HFOS moves it to `skipped` |
+| Unknown / separator / S.No lines never become rows | ✅; GovClaim additionally retains separators as evidence (HFOS pre-filters them silently) |
+| Duplicate code detection | ✅ **added to `compute_rows`**: every repeated code keeps its own row and price and is flagged as an issue — never silently merged like HFOS `handleDuplicateCodeEntry`; HFOS also distinguishes exact-dup vs code-repeat (`markDuplicates`), ours flags any repeat (superset) |
+| Source-portal-total vs calculated-amount warning | ✅ `AMOUNT MISMATCH` (integer-round differs, ±0.009 self-check — same thresholds as HFOS `computeRow`) |
+| OCR suggestions | ✅ `generateOcr_variants` byte-identical to HFOS `generateOcrVariants` for every probe (candidates only — never auto-applied, a deliberate divergence) |
+| Decimal engine, no float errors | ✅ 4.70 × 3 = **14.10** (float gives 14.0999…), 50% adj → **7.05**, 0.10 × 3 = **0.30** — asserted |
+| No silent row loss | ✅ every non-header, non-separator line of every fixture appears in rows or unrecognized (invariant test) |
+
+**Deliberate divergences (documented, never silent):** duplicates retained+flagged vs HFOS merge; non-code/S.No/separator lines retained vs dropped; digit-only codes (4–12 digits, HSN-style e.g. 30049099) retained by a `_gate_pass` superset vs HFOS skip — still never priced without an approved source; header missing columns → flag/pending vs HFOS 0/1 defaults; OCR candidates only vs auto-correct; adj ≤ 0 flagged vs coerced; mismatch ±0.009/integer-round identical; header first-match-wins (HFOS can re-detect per line); data-before-header stays unrecognized (HFOS parses positionally).
+
+### 8.11 Actual bill-sheet UI verification (browser unavailable — API mirror + statics)
+
+**Browser automation is unavailable in this environment — no browser interaction was performed and none is claimed.** `node --check` alone is *not* treated as UI verification. What was performed instead:
+
+1. **API mirror of the exact CGHS preview flow** (paste → Load Into Bill → row fields → manual row → change qty → auto amount → save → open → edit/save → Preview PDF): **11/11 PASS** —
+   paste parses 2 rows; Load Into Bill computes rate 350.00 / qty 2 / amount 700.00 / particular resolved; unknown code → `CODE NOT FOUND` + candidates (never invented); manual row prices from an approved Local Rate (12.50); qty 2→5 → bill_qty 5.00, amount **1,750.00**, stale portal total correctly flagged `AMOUNT MISMATCH`; save → rev 1; open preserves id+rows; edit/save → same id, rev 2, history[0] snapshot qty 5; Saved Bills = 1 entry; Preview PDF → 200 JSON envelope whose `pdf_base64` decodes to `%PDF-` (**40,800 bytes, 3 pages**, DRAFT banner, blocking=0); standard-bill JSON 200.
+2. **Static wiring asserts** on `app/static/index.html`: `#loadIntoBill` → `loadIntoBill()` → `recomputeSheet()` (POST `/api/bill/compute`); `#addSheetRow` manual rows; delegated sheet events recompute on qty edit (auto amount); `openClaim` restores + recomputes; `GCSX.saveDraft` sends `claim_id`; New-claim clears ids+state; Preview PDF endpoint `GET /api/claims/<scheme>/<id>/pdf/preview`.
+3. **JS syntax:** all 6 `<script>` blocks pass `node --check` (re-run after the final edit).
+
+### 8.12 Round-2 final test run (performed)
+
+```
+.venv/bin/python -m pytest tests/ -q
+349 passed, 49 skipped, 0 failed  (37.4s)
+```
+
+- Round-1 total was 327; **+22 new tests** (349 = 327 + 8 revision + 14 parity), 0 failures, 0 modified pre-existing tests except one of *my own* round-1 tests rewritten to the new canonical behaviour (`test_non_codelike_headerless_line_keeps_legacy_fallback` → `…_is_retained_not_dropped`: HFOS gate parity means no row, retained as evidence).
+- The 49 **skipped** remain the pre-existing environment-dependent tests — reported as skipped, never as passed.
+- New files: `tests/test_saved_bill_revisions.py` (8), `tests/test_hfos_parser_parity.py` (14).
+
+### 8.13 Round-2 limitations (honest)
+
+1. **No browser run** (constraint) — the UI flow was verified through an API mirror + static wiring asserts only; a manual browser pass on the owner's machine remains the acceptance step.
+2. `revision_history` stores a full snapshot per revision — audit-simple but storage grows linearly with re-saves (fine for draft volumes; revisit only if a bill is edited hundreds of times).
+3. Restart persistence was verified as a **new server instance on the same data directory** (same process), not a cross-process OS restart — files are re-read from disk either way.
+4. The digit-code gate superset (4–12 digits) is a documented divergence from HFOS `looksLikeCode`; such rows are retained but still cannot price without an approved source.
+5. Round-1 limitations (base-rate column, no real portal sample, Railway/tools A–F next, EXE backup-only) all still apply.
+
+### 8.14 Files changed in round 2
+
+| File | Change |
+|---|---|
+| `app/portal.py` | HFOS parity rework: canonical `_HEADER_ALIASES`/`_S_NO`, `_normalize_cell`/`_split_cells` fall-through, `_hdr_key`/`_looks_like_header_cell`/`_detect_header_map`, `_guess_row`/`_guess_candidate` (Decimal), header/positional detection + hmap columns, `_emit` gate (`_gate_pass` = HFOS pattern or 4–12 digits), legacy join fallback removed |
+| `app/billsheet.py` | duplicate-code flagging in `compute_rows` (retain + issue, never merge) |
+| `app/models.py` | `ClaimDocument.revision` (default 1) + `revision_history` (declared — `from_dict` accepts legacy documents) |
+| `app/server.py` | `_handle_claim_save`: claim-id update-in-place (same id/created_at, revision+1, history append, generic field-presence preserve, status preserved, cross-scheme/unknown id → new claim); response gains `revision` + `created_at` |
+| `app/static/index.html` | `GCSX.saveDraft` sends `claim_id`; New-claim handler clears claim ids + carried sheet/decisions/mappings |
+| `tests/test_saved_bill_revisions.py` | **new** — 8 tests (10-step regression + guards + UI statics) |
+| `tests/test_hfos_parser_parity.py` | **new** — 14 tests (transcribed HFOS parser + Decimal/OCR/adj/mismatch/no-drop) |
+| `tests/test_bill_sheet.py` | 1 test rewritten to canonical gate behaviour (legacy-fallback line is retained, not a row) |
+| `PRODUCT_ALIGNMENT_REPORT.md` | this round-2 §8 |
