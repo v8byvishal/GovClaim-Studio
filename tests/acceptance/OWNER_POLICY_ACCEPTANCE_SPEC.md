@@ -1,7 +1,9 @@
 # Owner-approved billing policy — acceptance test design
 
 **Status:** owner decisions recorded; requirements approved for future design, **not implemented**. This document specifies future tests; it does not add executable tests or authorize application-code changes.  
-**Source baseline assessed:** `8a593f21aecc1c0c19af92b4580688d7a09f467e`.  
+**Historical audit/review reference:** 2026-12-11 (UTC).  
+**Documentation correction content refresh (sandbox clock):** `2026-12-16T12:16:29Z` UTC / `2026-12-16T17:46:29+05:30` IST.  
+**Local application source baseline assessed:** `8a593f21aecc1c0c19af92b4580688d7a09f467e`.  
 **Scope:** owner identity/startup, CGHS/Railway two-part billing, manual differing-rate consolidation, and safe Railway automatic consolidation.
 
 ## 1. Owner decisions (authoritative for future implementation)
@@ -90,3 +92,11 @@ Recorded prior runs (not rerun for this update):
 - No test in this policy specification was executed. The existing `tests/test_duplicates.py::test_different_rates_preserved_and_flagged` verifies manual merging with different rates and per-row financial preservation, but not authenticated owner-only approval, the exact new display label, policy-specific undo/revision flow, or automatic Railway matching. Existing `tests/test_railway_corrections.py::test_railway_duplicates_merge_only_when_approved` verifies manual approval, not automatic consolidation.
 
 Group H remains unresolved and must remain separately reported. Do not edit or weaken the old A–M probe to make the historical count green. New tests should be added and run only after explicit application-implementation approval and then reported as a separate evidence family.
+
+## 5. Dated source and publication provenance — 2026-12-16
+
+The source snapshot assessed for these requirements remains the **local application commit** `8a593f21aecc1c0c19af92b4580688d7a09f467e`; the historical audit/review date remains 2026-12-11 UTC. This file's content-refresh timestamp is the sandbox-clock reading `2026-12-16T12:16:29Z` UTC / `2026-12-16T17:46:29+05:30` IST. No proposed case was executed at this refresh.
+
+The previous documentation publication was commit `eb73076347d5ba9bd29638d0a7f723fd6db054a5`, parent `0f489850fcd08890244435736912903f4df4f500`. It did **not** include audited application commit `8a593f21aecc1c0c19af92b4580688d7a09f467e`. At the pre-correction remote check, target branch `arena/fc407af1-govclaim-studio` was at `401f89eff524c930aefbf1904836997f6398fa14` (parent `eb73076347d5ba9bd29638d0a7f723fd6db054a5`); the audited application commit is not an ancestor of that remote HEAD. Source synchronization, release parity and current remote application verification are not established.
+
+This acceptance specification is a proposed test design only. The five-document correction and publication do not change application code or executable tests. Historical counts remain historical; browser E2E, exact-audited-HEAD Windows packaging, private-PDF regression, official-form parity and submission readiness remain unverified/not established as described in the dossier.

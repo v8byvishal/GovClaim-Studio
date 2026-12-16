@@ -1,13 +1,15 @@
 # Frontend–Backend Functional Audit
 
-**Audit reference date:** 2026-12-11 (UTC)  
-**Repository / branch / source:** `v8byvishal/GovClaim-Studio`, `arena/fc407af1-govclaim-studio`, `8a593f21aecc1c0c19af92b4580688d7a09f467e`  
+**Audit reference date:** 2026-12-11 (UTC; historical source-audit reference)  
+**Documentation correction content refresh (sandbox clock):** `2026-12-16T12:16:29Z` UTC / `2026-12-16T17:46:29+05:30` IST  
+**Repository / branch:** `v8byvishal/GovClaim-Studio`, `arena/fc407af1-govclaim-studio`  
+**Application source audit baseline:** local application snapshot `8a593f21aecc1c0c19af92b4580688d7a09f467e` (not the documentation publication commit)  
 **Scope:** source-to-route trace plus synthetic API checks and the A–I owner-requirement source-only gap addendum; not a browser certification, private-input regression, security certification, or Windows-package audit.
 
 ## Executive summary
 
-- The shipped interface has four top-level pages: CGHS Billing, Railway Billing, Saved Bills, and Settings. The CGHS and Railway workflows are visibly separate; Railway presents the hospital PDF as its sole source and has no portal-paste control.
-- Core CGHS parse/compute/save/reopen/preview behavior and Railway import/finalization boundaries have real HTTP/API coverage from the new synthetic A–M suite. That suite reports **21 passed and one failing Group H probe (MISSING / UNVERIFIED)**. The current-project test suite, run separately without the new acceptance directory, reports **361 passed, 49 skipped, 0 failed**.
+- At the audited local application snapshot `8a593f21aecc1c0c19af92b4580688d7a09f467e`, the interface has four top-level pages: CGHS Billing, Railway Billing, Saved Bills, and Settings. The CGHS and Railway workflows are visibly separate; Railway presents the hospital PDF as its sole source and has no portal-paste control. This is not a verification of the later remote application tree.
+- Historical evidence for that local snapshot includes HTTP/API coverage of selected CGHS parse/compute/save/reopen/preview behavior and Railway import/finalization boundaries. The synthetic A–M suite recorded **21 passed and one failing Group H probe (MISSING / UNVERIFIED)**. The mixed project suite, run separately without the acceptance directory, recorded **361 passed, 49 skipped, 0 failed**. These results were not rerun during this documentation correction and do not establish the state of the later remote application tree.
 - **Browser E2E was not run.** Static HTML/JavaScript route references and API calls do not prove that the full UI can be completed in a browser. No browser binary or automation package was available.
 - Source inspection identifies several candidate missing capabilities: no visible saved-claim deletion flow or HTTP delete route, no autosave/unsaved-changes guard found, and no cross-bill duplicate check found. `ClaimStore.delete()` exists as a storage method but is not exposed in the inspected GET/POST server routes. These are source-level findings, not failed runtime assertions in A–M.
 - CGHS portal column mappings await a real authorized sample, and the CGHS catalogue has no confirmed production base-rate column. Railway imports preserve rate columns but keep production pricing disabled while its base-rate structure is unconfirmed.
@@ -19,7 +21,9 @@
 - **Source observed:** a code path or absence was identified by repository inspection; it is not a runtime acceptance result.
 - **Not run / unavailable:** required browser, private inputs, or Windows build environment evidence was unavailable.
 
-Tests in `tests/acceptance/` use synthetic data and an isolated temporary encrypted store; they do not read `data/claims/` or private source PDFs.
+**Workspace/remote boundary:** `AUDIT_TEST_RESULTS.md`, `tests/acceptance/README.md`, the two `HFOS_*` source catalogs, and the executable synthetic A–M files (`tests/acceptance/conftest.py`, `test_adversarial_a_m.py`) are local workspace artifacts and absent from the fetched remote branch. They are not part of this five-document correction. References to them below identify the historical local audit record; only the five required documents are in publication scope.
+
+The workspace-only tests in `tests/acceptance/` use synthetic data and an isolated temporary encrypted store; they do not read `data/claims/` or private source PDFs.
 
 ## 1. Page and control inventory (static source)
 
@@ -179,7 +183,7 @@ No application functionality or executable test was changed by this audit/docume
 
 ### J.2 Exact owner-approved policy and case-design reference
 
-The 21 test names and assertion details are in `tests/acceptance/OWNER_POLICY_ACCEPTANCE_SPEC.md`; `tests/acceptance/README.md` marks them as documentation only. They include:
+The 21 test names and assertion details are in the published `tests/acceptance/OWNER_POLICY_ACCEPTANCE_SPEC.md`; the local-only, unpublished `tests/acceptance/README.md` also marks them as documentation only. They include:
 
 - Owner identity immutability across normal UI/API/import/backup/claim/settings boundaries and no hardcoded PIN; one-time offline/reduced-motion startup.
 - CGHS portal main rows versus hospital-PDF pharmacy/consumable extraction/reconciliation; source retention and no invented values.
@@ -194,3 +198,13 @@ The 21 test names and assertion details are in `tests/acceptance/OWNER_POLICY_AC
 Prior recorded results, not rerun for this update: **361 passed / 49 skipped / 0 failed** in the mixed project suite (43.09 s); synthetic A–M **21 passed / 1 failed / 22 total** (12.24 s), with Group H the only failure; private selection **1 passed / 49 skipped** (1.34 s); focused J/K **2 passed / 20 deselected** (1.79 s). Browser E2E and exact-HEAD Windows package were **NOT RUN**. Five required private PDFs and `PROJECT_INPUT_AUDIT.md` were absent, so no private-PDF regression ran. Live CGHS portal contract, production rate/currency correctness, official-form parity and submission readiness remain unverified.
 
 Group H remains **MISSING / UNVERIFIED**: the unchanged static probe sees no checkbox plus selection/bulk marker; dynamic runtime controls are not ruled out. Do not weaken it or conflate it with progress reporting. Implementation remains gated on explicit owner approval. No source, browser, private-source or Windows-package result is claimed beyond the historical evidence above.
+
+## K. Dated provenance and delivery correction — 2026-12-16
+
+**Historical audit reference:** 2026-12-11 UTC. **Content refresh timestamp from the sandbox clock:** `2026-12-16T12:16:29Z` UTC / `2026-12-16T17:46:29+05:30` IST. No tests were rerun at this refresh.
+
+The frontend/backend traces and statuses in this document are tied to the exact **local application source snapshot inspected**, `8a593f21aecc1c0c19af92b4580688d7a09f467e`. The previous documentation publication was `eb73076347d5ba9bd29638d0a7f723fd6db054a5`, parent `0f489850fcd08890244435736912903f4df4f500`; the local application commit was not included in it. At the pre-correction fetch, the remote target branch was at `401f89eff524c930aefbf1904836997f6398fa14`, parented by `eb73076347d5ba9bd29638d0a7f723fd6db054a5`, with only `BUILD_INFO_WINDOWS.txt` changed since that publication. The exact audited application commit is not an ancestor of that remote HEAD; its source presence in the remote tree has not been established.
+
+The five documents were present and identical on the remote branch before this correction. Their updated publication is a documentation-only change and does not synchronize the audited application source. Do not claim source synchronization, release parity, or current remote application verification without separate evidence. Owner-approved targets remain unimplemented until authorized; this audit does not mark them as capabilities.
+
+The supporting `AUDIT_TEST_RESULTS.md`, acceptance README and manifest/sidecar, both source catalogs, and the synthetic executable A–M files exist only in the workspace and are not present at remote HEAD `401f89eff524c930aefbf1904836997f6398fa14`. The local manifest/sidecar matched before this correction, but its document hashes are stale after these edits and were not refreshed; see `AUDIT_COMPLETION_DOSSIER.md` §K for exact support-artifact status.

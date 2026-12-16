@@ -1,8 +1,9 @@
 # GovClaim Studio — Final Product Blueprint
 
 **Blueprint date:** 2026-12-11 (UTC)  
-**Latest recorded refresh metadata:** `2026-12-11 (UTC; exact refresh time not recorded)`  
-**Source baseline:** local `HEAD` `8a593f21aecc1c0c19af92b4580688d7a09f467e` on `arena/fc407af1-govclaim-studio`  
+**Prior refresh metadata (historical, before this correction):** `2026-12-11 (UTC; exact refresh time not recorded)`  
+**Documentation correction content refresh (sandbox clock):** `2026-12-16T12:16:29Z` UTC / `2026-12-16T17:46:29+05:30` IST  
+**Application source audit baseline:** local application snapshot `8a593f21aecc1c0c19af92b4580688d7a09f467e`, inspected on `arena/fc407af1-govclaim-studio`  
 **Status:** evidence-based product blueprint with an A–I source-only assessment and owner-approved policy addendum. It distinguishes existing behavior from future requirements; policies are recorded, but application implementation is not authorized by this document.
 
 ## 1. Product purpose and promise
@@ -145,6 +146,8 @@ A production-ready sign-off requires all of the following, each with its own evi
 
 ## 10. Related evidence
 
+The following paths are historical evidence cross-references, not a GitHub publication manifest. The four supporting artifacts and the source catalogs are workspace-only and absent from the fetched remote; they are not included in this five-document correction. See `AUDIT_COMPLETION_DOSSIER.md` §K for the inspected support-artifact status.
+
 - `AUDIT_COMPLETION_DOSSIER.md` — completion-gate decision and handoff.
 - `AUDIT_TEST_RESULTS.md` — exact historical run ledger and evidence-family accounting.
 - `tests/acceptance/OWNER_POLICY_ACCEPTANCE_SPEC.md` — owner-approved policy and 21-case test design; not executable or run.
@@ -191,3 +194,11 @@ Historical run ledger (not rerun for this update): mixed project suite **361 pas
 ### J.4 Implementation gate
 
 The owner-approved policies are recorded; do not ask the owner to re-decide them. **Do not change application code until the owner explicitly approves implementation.** After that gate is opened, add/run the proposed cases as a distinct test family, preserve Group H and report browser, private-source and Windows-package evidence only if actually run. The familiar HFOS Final - Bill layout remains a presentation goal, not an official compliance claim.
+
+### J.5 Dated provenance and delivery correction — 2026-12-16
+
+The original audit/review reference remains **2026-12-11 UTC**. This blueprint's documentation content was refreshed at the sandbox-clock reading `2026-12-16T12:16:29Z` UTC / `2026-12-16T17:46:29+05:30` IST; this is not a test-run timestamp.
+
+The application source actually inspected remains local commit `8a593f21aecc1c0c19af92b4580688d7a09f467e`. The prior documentation-only publication was commit `eb73076347d5ba9bd29638d0a7f723fd6db054a5`, parented by `0f489850fcd08890244435736912903f4df4f500`. That documentation commit did not include the local application commit. At the pre-correction remote check, target branch `arena/fc407af1-govclaim-studio` was at `401f89eff524c930aefbf1904836997f6398fa14` (parent `eb73076347d5ba9bd29638d0a7f723fd6db054a5`; only `BUILD_INFO_WINDOWS.txt` changed in that intervening commit). The audited application commit is not an ancestor of that remote HEAD, so source presence/synchronization is not established.
+
+Accordingly, this blueprint describes the audited local snapshot only. It makes no claim of remote application synchronization, release parity, or current remote application verification. The owner-approved requirements in this blueprint remain future behavior, not implemented capabilities. Historical counts and verification limits were not rerun or changed by the documentation update. Supporting ledger/README/manifest status is recorded in `AUDIT_COMPLETION_DOSSIER.md` §K; the local manifest is not refreshed for these corrected document hashes.

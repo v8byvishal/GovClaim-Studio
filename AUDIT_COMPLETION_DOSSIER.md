@@ -1,24 +1,25 @@
 # GovClaim Studio — Audit Completion Dossier
 
 **Review-reference date:** 2026-12-11 (UTC; preserved historical date)  
-**Latest recorded refresh metadata:** `2026-12-11 (UTC; exact refresh time not recorded)`  
+**Prior refresh metadata (historical, before this correction):** `2026-12-11 (UTC; exact refresh time not recorded)`  
+**Documentation correction content refresh (sandbox clock):** `2026-12-16T12:16:29Z` UTC / `2026-12-16T17:46:29+05:30` IST  
 **Repository:** `v8byvishal/GovClaim-Studio`  
 **Active branch:** `arena/fc407af1-govclaim-studio`  
-**Reviewed application source:** `HEAD` `8a593f21aecc1c0c19af92b4580688d7a09f467e`  
-**Dossier status:** audit documentation package refreshed with the A–I source-only assessment, owner-approved policy decisions, and a 21-case acceptance design; product-verification gate **NOT CLEARED**.
+**Reviewed application source snapshot:** local application commit `8a593f21aecc1c0c19af92b4580688d7a09f467e` (the exact source inspected; not the documentation commit)  
+**Dossier status:** historical audit assessment and owner-policy design documented; this refresh is documentation-only. Product verification is **NOT CLEARED** and the implementation/release gate remains **CLOSED**.
 
 ## 1. Decision
 
 Two gates are kept distinct:
 
-1. **Audit artifact gate — COMPLETE.** The 11-item audit deliverable set is present: seven existing audit artifacts plus the four missing items now produced (`AUDIT_TEST_RESULTS.md`, both catalogs, and `AUDIT_MANIFEST.json`). This dossier is the additional handoff summary. Artifact sizes and SHA-256 digests are in the manifest; its own digest is externalized in `AUDIT_MANIFEST.sha256` to avoid recursive self-hashing.
-2. **Product verification gate — NOT CLEARED.** The current A–M result remains **21 passed, 1 failed (Group H)**. Group H is **MISSING / UNVERIFIED**, not a confirmed runtime defect. Browser runtime behavior is **NOT VERIFIED**. The private-source regression and a Windows executable built from this exact `HEAD` were not run. The software is not certified error-free, official-form compliant, or submission-ready.
+1. **Historical audit-artifact inventory — COMPLETE in the local workspace at the time it was recorded.** The earlier 11-item set comprised seven existing audit artifacts plus four locally prepared items (`AUDIT_TEST_RESULTS.md`, both catalogs, and `AUDIT_MANIFEST.json`); this dossier was an additional handoff summary. This inventory is not a claim that all artifacts were published or that the manifest remains current. The four supporting files inspected for this correction are local-only; their status is detailed in §K.
+2. **Product verification gate — NOT CLEARED; implementation/release gate CLOSED.** The historical A–M result for the audited local application snapshot was **21 passed, 1 failed (Group H)**. Group H is **MISSING / UNVERIFIED**, not a confirmed runtime defect. Browser runtime behavior is **NOT VERIFIED**. Private-source regression and a Windows executable built from the exact audited local application snapshot were not run. No claim of error-free software, official-form compliance, or submission readiness is warranted.
 
-This update changes documentation, status metadata, and test design only. No application code or executable test was changed; the existing A–M probe is untouched. The new 21 owner-policy cases are proposed and unexecuted. Audit documents and acceptance artifacts are working-tree deliverables, not part of the reviewed `HEAD` commit.
+At the initial audit capture, the audit documents and acceptance artifacts were workspace deliverables, separate from the reviewed application source commit. The five required documents were later published in documentation commit `eb73076347d5ba9bd29638d0a7f723fd6db054a5` (parent `0f489850fcd08890244435736912903f4df4f500`); that commit did not contain audited application commit `8a593f21aecc1c0c19af92b4580688d7a09f467e`. The four supporting artifacts remain local-only and are not part of this correction. This correction is limited to the five required documents: no application source or executable test is changed, the existing A–M probe is untouched, and the 21 owner-policy cases remain proposed and unexecuted.
 
 ## 2. Scope and evidence boundary
 
-The audit covers the current GovClaim source at the exact `HEAD` above: the single-page UI, Python HTTP routes and application/domain modules, existing test suite, the synthetic A–M suite, and available source/build metadata. The supplied HFOS HTML was not used as evidence of current GovClaim functions or controls. The audit is source/API evidence, not a security certification, a manual browser walkthrough, private-input regression, official-form review, or current-HEAD package test.
+The audit covers the reviewed local GovClaim application source snapshot identified above: the single-page UI, Python HTTP routes and application/domain modules, existing test suite, the synthetic A–M suite, and available source/build metadata. The supplied HFOS HTML was not used as evidence of current GovClaim functions or controls. The audit is source/API evidence, not a security certification, a manual browser walkthrough, private-input regression, official-form review, or current-HEAD package test.
 
 Privacy boundary: no claim payloads were opened or copied into the dossier. Public synthetic tests use isolated temporary stores. The private bill PDFs were absent and were not exercised. No patient identifiers, private screenshots, or PDF text were added to the catalog or report.
 
@@ -26,7 +27,7 @@ Privacy boundary: no claim payloads were opened or copied into the dossier. Publ
 
 | Evidence family | Result | Decision / limit |
 |---|---|---|
-| Existing project suite, acceptance directory excluded | **361 passed, 49 skipped, 0 failed** in 43.09 seconds on an isolated `git archive HEAD` source snapshot | Mixed test suite, not a unit-only count. Exact command and skip accounting are in `AUDIT_TEST_RESULTS.md`. |
+| Existing project suite, acceptance directory excluded | **361 passed, 49 skipped, 0 failed** in 43.09 seconds on an isolated archive of the audited local application snapshot `8a593f21aecc1c0c19af92b4580688d7a09f467e` | Historical mixed test suite, not a unit-only count and not a test of the later remote application tree. Exact command and skip accounting are in the workspace-only `AUDIT_TEST_RESULTS.md`. |
 | Synthetic adversarial A–M suite | **21 passed, 1 failed, 22 total** in 12.24 seconds | Group H static selection/bulk probe is the only failure. Do not hide, weaken, or reclassify it without scope/runtime evidence. |
 | Private-source selection | **1 passed, 49 skipped** in 1.34 seconds | Required private sources/workspace-only audit input were unavailable. No private-PDF regression result. |
 | Focused J/K subset | **2 passed, 20 deselected** | A subset of A–M; not additional independent coverage. |
@@ -43,7 +44,7 @@ These counts remain separate; skipped/private/browser/Windows evidence is not in
 - **Markup summary:** 108 buttons, 94 inputs (84 default/text-type, 6 password, 4 file), 8 selects and 2 textareas; no checkbox inputs in current markup. The page has dynamic row actions, including per-row sheet deletion; these are not evidence of general selection or bulk actions.
 - **Route/operation trace:** `FRONTEND_BACKEND_FUNCTIONAL_AUDIT.md` now maps primary controls and flows to frontend functions, request paths, server dispatch/handlers, domain modules, persistence/output and evidence limits. It lists 16 GET and 36 POST API path patterns observed in `Handler.do_GET`/`do_POST`.
 
-The filename prefix `HFOS_` is retained for the requested artifact names; both CSVs explicitly scope their contents to the current GovClaim application and exclude the supplied HFOS reference source.
+The filename prefix `HFOS_` is retained for the requested artifact names; both CSVs explicitly scope their contents to the audited GovClaim application snapshot and exclude the supplied HFOS reference source. The two catalogs are workspace-only inventories, absent from the fetched remote branch, and are not part of this five-document publication.
 
 ## 5. Material findings and unresolved questions
 
@@ -67,7 +68,7 @@ These are evidence-backed source observations and product-policy questions. They
 
 ## 6. Repository and synchronization state
 
-The active branch is `arena/fc407af1-govclaim-studio`, with local `HEAD` `8a593f21aecc1c0c19af92b4580688d7a09f467e`. The recorded remote ref `origin/arena/fc407af1-govclaim-studio` is `0f489850fcd08890244435736912903f4df4f500`; the refs remain **one commit ahead and one behind** each other, with no upstream tracking marker. No merge, reset, push or synchronization action was taken. Audit and acceptance deliverables are untracked; application source remains the reviewed `HEAD` snapshot.
+**Historical repository/synchronization state at the initial audit capture:** The active branch was `arena/fc407af1-govclaim-studio`, with local `HEAD` `8a593f21aecc1c0c19af92b4580688d7a09f467e`. The then-recorded remote ref was `0f489850fcd08890244435736912903f4df4f500`; the refs were one commit ahead and one behind, with no upstream tracking marker. No merge, reset, push or synchronization action was taken at that time. Audit and acceptance deliverables were then untracked; application source remained the reviewed local snapshot.
 
 ## 7. Required next steps, in order
 
@@ -78,7 +79,9 @@ The active branch is `arena/fc407af1-govclaim-studio`, with local `HEAD` `8a593f
 5. **Run private-source regression** in the controlled private workspace and report only non-sensitive results.
 6. **Build and exercise the Windows portable application** from the exact reviewed source commit, recording build provenance and SHA-256.
 
-## 8. Deliverable index
+## 8. Local workspace deliverable inventory (not a GitHub publication list)
+
+The table below is the historical local audit-workspace inventory, not a list of files present on GitHub. The current correction/publication scope is only the five required documents; other entries are contextual workspace artifacts and are not included in this publication. Remote availability for those other entries is not asserted here. The four inspected supporting files confirmed absent from the fetched remote are itemized in §K.
 
 | Artifact | Purpose |
 |---|---|
@@ -97,14 +100,14 @@ The active branch is `arena/fc407af1-govclaim-studio`, with local `HEAD` `8a593f
 | `tests/acceptance/OWNER_POLICY_ACCEPTANCE_SPEC.md` | Owner-approved policy and exact proposed acceptance cases (not executable/not run). |
 | `AUDIT_COMPLETION_DOSSIER.md` | This audit-gate conclusion and handoff. |
 
-**Final statement:** the audit documentation gate is complete, but the application verification gate remains open. No claim of perfect, error-free or officially submission-ready software is warranted.
+**Final statement:** the historical audit documentation gate was recorded complete; product verification remains NOT CLEARED and the implementation/release gate remains **CLOSED**. No claim of perfect, error-free, hospital-production-ready or officially submission-ready software is warranted.
 
 ## J. Owner-approved policy update and source-only requirement assessment (A–I)
 
 **Assessment reference date:** 2026-12-11 (UTC; historical review date retained)  
 **Reviewed application source:** `HEAD` `8a593f21aecc1c0c19af92b4580688d7a09f467e`.  
 **Decision status:** The owner has resolved the conflicting-rate and Railway auto-consolidation policies. The requirements below are approved future behavior; they are **not implemented**.  
-**Change boundary:** this update edits audit documentation, the micro-feature CSV, acceptance README and a Markdown test-design specification only. No application code or executable test changed; `tests/acceptance/test_adversarial_a_m.py` is unchanged. The 21 proposed policy cases were not run. Historical counts are unchanged.
+**Historical change boundary (prior audit/policy-documentation work):** the earlier workspace update changed audit documentation, the micro-feature CSV, the acceptance README and a Markdown test-design specification only. No application code or executable test changed; `tests/acceptance/test_adversarial_a_m.py` was unchanged. The 21 proposed policy cases were not run, and historical counts were unchanged. The current correction is limited to the five required documentation files; the README remains a local-only supporting artifact, as recorded in §K.
 
 “Partial” describes existing source support, not acceptance. Every target requirement remains subject to implementation, then the appropriate separate API/browser/private-source verification. The Group H marker in A–M is unrelated to owner requirement H (progress reporting).
 
@@ -137,7 +140,7 @@ The active branch is `arena/fc407af1-govclaim-studio`, with local `HEAD` `8a593f
 Recorded results from the earlier audit (not rerun for this documentation update):
 
 - Existing mixed project suite, excluding `tests/acceptance/`: **361 passed, 49 skipped, 0 failed** in **43.09 seconds**.
-- Synthetic A–M: **21 passed, 1 failed, 22 total** in **12.24 seconds**. The sole failure is `tests/acceptance/test_adversarial_a_m.py::test_h_bill_workspace_exposes_real_row_selection_and_bulk_action`, a static **MISSING / UNVERIFIED** checkbox/selection-scoped bulk probe. Dynamically built runtime controls are not ruled out; this is not a confirmed runtime defect and is not owner requirement H (progress). The probe was not changed or weakened.
+- Synthetic A–M: **21 passed, 1 failed, 22 total** in **12.24 seconds**. The sole failure is the workspace-only, unpublished `tests/acceptance/test_adversarial_a_m.py::test_h_bill_workspace_exposes_real_row_selection_and_bulk_action`, a static **MISSING / UNVERIFIED** checkbox/selection-scoped bulk probe. Dynamically built runtime controls are not ruled out; this is not a confirmed runtime defect and is not owner requirement H (progress). The probe was not changed or weakened.
 - Private selection: **1 passed, 49 skipped** in **1.34 seconds**; five required private PDFs and `PROJECT_INPUT_AUDIT.md` were absent, so no private-PDF regression was exercised.
 - Focused J/K subset: **2 passed, 20 deselected** in **1.79 seconds**; it is not additive to A–M.
 - Browser E2E and exact-HEAD Windows packaging: **NOT RUN**. Official-form parity/submission readiness: **NOT ESTABLISHED**. Live CGHS portal mapping and Railway production rate/currency contract remain unverified.
@@ -146,6 +149,31 @@ Recorded results from the earlier audit (not rerun for this documentation update
 
 ### J.4 Acceptance specification and implementation hold
 
-`tests/acceptance/OWNER_POLICY_ACCEPTANCE_SPEC.md` contains 21 proposed exact cases covering owner identity and PIN setup, startup, CGHS source boundaries, review retention, manual differing-rate merge math/label/undo/identity blocks, Railway safe-match positives and mismatch/rate/currency/scope negatives, Railway/CGHS isolation, revisions, and progress. `tests/acceptance/README.md` links the design. Neither file adds executable assertions; the existing A–M file remains unchanged.
+`tests/acceptance/OWNER_POLICY_ACCEPTANCE_SPEC.md` contains 21 proposed exact cases covering owner identity and PIN setup, startup, CGHS source boundaries, review retention, manual differing-rate merge math/label/undo/identity blocks, Railway safe-match positives and mismatch/rate/currency/scope negatives, Railway/CGHS isolation, revisions, and progress. The local-only, unpublished `tests/acceptance/README.md` links the design. Neither Markdown file adds executable assertions; the existing workspace-only A–M probe remains unchanged and is not part of this five-file publication.
 
 The policy decisions are resolved, but **implementation approval is still required**. Keep the application-code gate closed until the owner explicitly authorizes implementation. After authorization, implement the approved policy and run the new cases as a distinct evidence family; then run browser/private/package checks in their own environments. No current test count or report should imply those future cases passed.
+
+## K. Dated provenance and delivery correction — 2026-12-16
+
+**Content refresh timestamp read from the sandbox clock:** `2026-12-16T12:16:29Z` (UTC) / `2026-12-16T17:46:29+05:30` (IST). The original audit/review reference remains **2026-12-11 UTC**; this later documentation timestamp does not change it and does not indicate tests were rerun.
+
+### Source and documentation commits are distinct
+
+1. **Application audit baseline:** `8a593f21aecc1c0c19af92b4580688d7a09f467e`, the local application snapshot actually inspected for the source audit and historical test record.
+2. **Prior documentation publication commit:** `eb73076347d5ba9bd29638d0a7f723fd6db054a5`.
+3. **That documentation commit's parent:** `0f489850fcd08890244435736912903f4df4f500`.
+4. The local application commit `8a593f21aecc1c0c19af92b4580688d7a09f467e` was **not included** in documentation commit `eb73076347d5ba9bd29638d0a7f723fd6db054a5`.
+5. The fetched remote-tracking state was `401f89eff524c930aefbf1904836997f6398fa14`, parented by documentation commit `eb73076347d5ba9bd29638d0a7f723fd6db054a5`; the intervening remote commit changed `BUILD_INFO_WINDOWS.txt` only. A live pre-publication `git ls-remote` check at `2026-12-16T12:14:11Z` UTC / `2026-12-16T17:44:11+05:30` IST independently confirmed the target branch remained at `401f89eff524c930aefbf1904836997f6398fa14`. The five published documents existed at that remote HEAD and matched the workspace copies before this correction.
+6. The exact audited application commit `8a593f21aecc1c0c19af92b4580688d7a09f467e` is **not an ancestor** of remote HEAD `401f89eff524c930aefbf1904836997f6398fa14`. The audit therefore describes a local source snapshot whose presence in the remote branch has not been established. This ancestry check does not assert that every source-file byte differs or is absent.
+7. No application-source synchronization, release parity, or current remote-application verification is established. Do not infer any from the documentation publication or later build metadata. The documentation-only correction is based on the fetched remote tree and does not publish the local application commit.
+
+### Supporting artifact status at this correction
+
+All four inspected supporting artifacts — `AUDIT_TEST_RESULTS.md`, `tests/acceptance/README.md`, `AUDIT_MANIFEST.json`, and `AUDIT_MANIFEST.sha256` — exist locally, are untracked relative to the local application baseline, and are absent from remote HEAD `401f89eff524c930aefbf1904836997f6398fa14`. The two source catalogs (`HFOS_FUNCTION_CATALOG.csv` and `HFOS_UI_AND_INTERACTION_CATALOG.csv`) and the synthetic executable A–M files (`tests/acceptance/conftest.py` and `test_adversarial_a_m.py`) are also workspace-only and absent at that remote HEAD. None of these supporting files or executable tests is part of the five-file publication scope.
+
+- `AUDIT_TEST_RESULTS.md` retains its 2026-12-11 review/refresh metadata and historical results. It was not rerun or refreshed for this correction and is not published at the checked remote HEAD.
+- `tests/acceptance/README.md` retains the historical A–M and proposed-policy design description. It was not refreshed for this correction and is not published at the checked remote HEAD.
+- `AUDIT_MANIFEST.json` still records the older 2026-12-11 refresh metadata and remote HEAD `0f489850fcd08890244435736912903f4df4f500`, so those repository/refresh fields are stale against the later fetched remote state. Before this correction, its five required-document hashes matched the then-current copies; the current documentation edits make those document hashes stale.
+- `AUDIT_MANIFEST.sha256` matches the unchanged, older manifest bytes, but neither the manifest nor its sidecar was regenerated for the corrected documents or current remote state. They are not published at the checked remote HEAD.
+
+The 361/49/0 project-suite result, 21/1 A–M result, Group H **MISSING / UNVERIFIED**, private selection 1/49, focused J/K 2/20, and all NOT RUN / NOT ESTABLISHED boundaries remain historical. No tests were run during this documentation-only correction. Product verification remains **NOT CLEARED** and the implementation/release gate remains **CLOSED**.
