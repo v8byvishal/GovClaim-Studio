@@ -57,7 +57,7 @@ jobs:
         run: |
           .venv\Scripts\python.exe -m pytest tests -q --tb=short > .pytest_win.log 2>&1
           if errorlevel 1 (
-            python -c "import pathlib; lines=pathlib.Path('.pytest_win.log').read_text(encoding='utf-8',errors='replace').splitlines(); print('\n'.join('::error::'+l for l in lines[-45:]))"
+            .venv\Scripts\python.exe packaging\windows\ci_annotate.py
             exit /b 1
           )
 
