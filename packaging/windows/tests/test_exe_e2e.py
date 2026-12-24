@@ -1,4 +1,4 @@
-"""Windows EXE end-to-end verification (Phase 10) — 13 checks.
+r"""Windows EXE end-to-end verification (Phase 10) — 13 checks.
 
 Runs ONLY on actual Windows, against the REAL packaged portable
 application (``dist/GovClaim-Studio-Windows-Portable``), started exactly
@@ -49,6 +49,7 @@ if sys.platform != "win32":
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
+from app.auth import SESSION_COOKIE  # noqa: E402
 from tests.railway_fixture import (BILL_NUMBER, PATIENT_NAME,  # noqa: E402
                                    build_railway_fixture_pdf)
 
@@ -74,17 +75,35 @@ RW_BANNER = "DRAFT \u2014 RAILWAY FORMAT NOT VERIFIED"
 _proc: subprocess.Popen | None = None
 _log_path: Path | None = None
 _log_fh = None
+_AUTH_HEADERS: dict[str, str] = {}
 
 
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
 
+def _auth_headers() -> dict[str, str]:
+    """Real Owner login + CSRF token (sessions are in-memory per backend)."""
+    global _AUTH_HEADERS
+    if not _AUTH_HEADERS:
+        data = json.dumps({"passphrase": E2E_PASSPHRASE}).encode("utf-8")
+        req = urllib.request.Request(BASE + "/api/auth/login", data=data, method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = json.loads(resp.read())
+            cookie = resp.headers.get("Set-Cookie", "").split(";")[0]
+        assert body.get("authenticated") is True and cookie.startswith(SESSION_COOKIE + "="), body
+        _AUTH_HEADERS = {"Cookie": cookie, "X-GCS-CSRF": body["csrf_token"]}
+    return dict(_AUTH_HEADERS)
+
+
 def _http(method: str, path: str, payload=None, timeout=120):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = _auth_headers()
+    if data is not None:
+        headers["Content-Type"] = "application/json"
     req = urllib.request.Request(
-        BASE + path, data=data, method=method,
-        headers={"Content-Type": "application/json"} if data else {})
+        BASE + path, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read()
@@ -153,7 +172,8 @@ def _log_tail() -> str:
 
 def _start() -> subprocess.Popen:
     """Launch the one-click GUI launcher exactly as the user does."""
-    global _proc, _log_path, _log_fh
+    global _proc, _log_path, _log_fh, _AUTH_HEADERS
+    _AUTH_HEADERS = {}
     _log_path = SANDBOX / f"run_{time.time_ns()}.log"
     _log_fh = open(_log_path, "w", encoding="utf-8", errors="replace")
     _proc = subprocess.Popen(
@@ -344,9 +364,9 @@ def test_portable_exe_end_to_end():
         with urllib.request.urlopen(BASE + "/", timeout=30) as resp:
             assert resp.status == 200
             page = resp.read().decode("utf-8", "replace")
-        assert 'id="page-cghs"' in page, "CGHS screen missing"
-        assert 'id="page-railway"' in page, "Railway screen missing"
-        assert "rwPatientName" in page, "Railway fields missing"
+        assert 'data-s="CGHS"' in page, "CGHS scheme screen missing"
+        assert 'data-s="Railway"' in page, "Railway scheme screen missing"
+        assert 'data-p="name"' in page and 'data-p="bill"' in page, "patient fields missing"
         assert 'id="exitapp"' in page and "Exit GovClaim Studio" in page
         status, health = _http("GET", "/api/health")
         assert status == 200 and health.get("status") == "ok"
