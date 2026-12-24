@@ -366,7 +366,7 @@ def test_portable_exe_end_to_end():
             page = resp.read().decode("utf-8", "replace")
         assert 'data-s="CGHS"' in page, "CGHS scheme screen missing"
         assert 'data-s="Railway"' in page, "Railway scheme screen missing"
-        assert 'data-p="name"' in page and 'data-p="bill"' in page, "patient fields missing"
+        assert 'const PFIELDS=' in page and 'id="pn-man"' in page, "patient fields missing"
         assert 'id="exitapp"' in page and "Exit GovClaim Studio" in page
         status, health = _http("GET", "/api/health")
         assert status == 200 and health.get("status") == "ok"
