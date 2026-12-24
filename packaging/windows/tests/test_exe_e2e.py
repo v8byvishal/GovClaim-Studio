@@ -316,7 +316,23 @@ def test_portable_exe_end_to_end():
     assert EXE.is_file(), f"missing packaged exe: {EXE}"
     assert ZIP.is_file(), f"missing release zip: {ZIP}"
     with zipfile.ZipFile(ZIP) as zf:
+        assert zf.testzip() is None, "release zip CRC check failed"
         names = zf.namelist()
+    import hashlib
+    zip_sha = hashlib.sha256(ZIP.read_bytes()).hexdigest()
+    print(f"::notice::GovClaim-Studio-Windows-Portable.zip sha256={zip_sha} "
+          f"size={ZIP.stat().st_size} entries={len(names)}", flush=True)
+    for required_member in (
+            "GovClaimStudio/_internal/app/static/index.html",
+            "GovClaimStudio/_internal/data/catalogue/cghs_rates.json",
+            "GovClaimStudio/_internal/app.py",
+            "GovClaimStudio/_internal/reference/original_legacy_app.zip"):
+        assert required_member in names, f"missing bundled resource: {required_member}"
+    assert any(n.startswith("GovClaimStudio/_internal/data/fonts/") for n in names), \
+        "missing bundled fonts"
+    build_info = (STAGE / "BUILD_INFO.txt").read_text(encoding="utf-8")
+    assert "zip_sha256" not in build_info or zip_sha in build_info
+    assert "127.0.0.1 only" in build_info
     top = {n.split("/")[0] for n in names}
     for required in ("GovClaim Studio.exe", "GovClaimStudio",
                      "START_GOVCLAIM_STUDIO.bat",
@@ -545,5 +561,8 @@ def test_portable_exe_end_to_end():
         assert not pid_file.exists(), "PID file left behind after STOP"
 
         print("[E2E] all 13 Windows checks passed against the packaged EXE")
+        print(f"::notice::Windows packaged-EXE E2E passed; "
+              f"zip_sha256={zip_sha} zip_size_bytes={ZIP.stat().st_size} "
+              f"zip_entries={len(names)}", flush=True)
     finally:
         _cleanup()
