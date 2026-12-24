@@ -3,4 +3,13 @@
 # the root requirements.txt. Do NOT use a nested "-r requirements.txt" here:
 # pip resolves relative includes against THIS file's directory
 # (packaging/windows/), where requirements.txt does not exist.
-pyinstaller>=6.11,<7
+#
+# Exact versions pinned for reproducible, auditable Windows builds; these
+# are the versions verified by the Windows CI packaged-EXE E2E suite.
+pyinstaller==6.22.3
+pdfplumber==0.11.11
+cryptography==51.0.1
+fpdf2==2.9.0
+pypdfium2==5.16.0
+pillow==13.0.0
+pdfminer.six==20260107
