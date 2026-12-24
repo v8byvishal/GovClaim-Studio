@@ -76,6 +76,10 @@ jobs:
           .venv\Scripts\python.exe packaging\windows\ci_log.py .build_win.log build
           exit /b %BUILD_RC%
 
+      - name: Report binary provenance and hashes
+        run: |
+          .venv\Scripts\python.exe packaging\windows\provenance.py
+
       - name: Packaged-EXE end-to-end (13 checks)
         run: |
           .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_exe_e2e.py -v --tb=short -s > .e2e_win.log 2>&1
