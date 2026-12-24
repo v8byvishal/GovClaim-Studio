@@ -71,7 +71,7 @@ jobs:
       - name: Build portable EXE + assemble ZIP
         run: |
           set "PYTHON=%CD%\.venv\Scripts\python.exe"
-          packaging\windows\build_windows.bat > .build_win.log 2>&1
+          call packaging\windows\build_windows.bat > .build_win.log 2>&1
           set "BUILD_RC=%ERRORLEVEL%"
           .venv\Scripts\python.exe packaging\windows\ci_log.py .build_win.log build
           exit /b %BUILD_RC%
