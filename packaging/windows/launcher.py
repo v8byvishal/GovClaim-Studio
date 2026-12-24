@@ -260,7 +260,10 @@ def _window(message: str) -> None:
     user32 = _user32
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 
-    WNDPROC = ctypes.WINFUNCTYPE(wintypes.LRESULT, wintypes.HWND, wintypes.UINT,
+    # LRESULT is LONG_PTR (pointer-width signed); ctypes.wintypes does not
+    # define it on Python 3.13, so use c_ssize_t explicitly.
+    LRESULT = ctypes.c_ssize_t
+    WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT,
                                  wintypes.WPARAM, wintypes.LPARAM)
 
     class WNDCLASSW(ctypes.Structure):
@@ -285,7 +288,12 @@ def _window(message: str) -> None:
                                        wintypes.HINSTANCE, wintypes.LPVOID]
     user32.GetMessageW.argtypes = [wintypes.LPMSG, wintypes.HWND,
                                    wintypes.UINT, wintypes.UINT]
-    user32.DefWindowProcW.restype = wintypes.LRESULT
+    user32.GetMessageW.restype = ctypes.c_int
+    user32.TranslateMessage.argtypes = [wintypes.LPMSG]
+    user32.DispatchMessageW.argtypes = [wintypes.LPMSG]
+    user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT,
+                                      wintypes.WPARAM, wintypes.LPARAM]
+    user32.DefWindowProcW.restype = LRESULT
     user32.MessageBoxW.restype = ctypes.c_int
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
                                     wintypes.WPARAM, wintypes.LPARAM]

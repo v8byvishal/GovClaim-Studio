@@ -72,6 +72,7 @@ def test_launcher_source_compiles_and_implements_safe_lifecycle():
                   "logs", "launcher.log", "backend.log", "taskkill",
                   '"/PID"', "WM_CLOSE", "WM_DESTROY", "_stop_backend"):
         assert token in src, token
+    assert "ctypes.c_ssize_t" in src and "wintypes.LRESULT" not in src
     assert "taskkill /IM python" not in src
     assert "powershell" not in src.lower()
 
