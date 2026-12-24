@@ -76,6 +76,20 @@ jobs:
           .venv\Scripts\python.exe packaging\windows\ci_log.py .build_win.log build
           exit /b %BUILD_RC%
 
+      - name: Build per-user Windows installer (Inno Setup)
+        run: |
+          call packaging\windows\build_installer.bat > .installer_build.log 2>&1
+          set "INST_RC=%ERRORLEVEL%"
+          .venv\Scripts\python.exe packaging\windows\ci_log.py .installer_build.log installer_build
+          exit /b %INST_RC%
+
+      - name: Windows installer end-to-end (9 checks)
+        run: |
+          .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_installer_e2e.py -v --tb=short -s > .installer_e2e.log 2>&1
+          set "IE2E_RC=%ERRORLEVEL%"
+          .venv\Scripts\python.exe packaging\windows\ci_log.py .installer_e2e.log installer_e2e
+          exit /b %IE2E_RC%
+
       - name: Report binary provenance and hashes
         run: |
           .venv\Scripts\python.exe packaging\windows\provenance.py
@@ -97,6 +111,18 @@ jobs:
           name: GovClaim-Studio-Windows-Portable
           path: dist/GovClaim-Studio-Windows-Portable.zip
           if-no-files-found: error
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GovClaim-Studio-Setup
+          path: dist/GovClaim-Studio-Setup.exe
+          if-no-files-found: error
+
+      - name: Publish final binaries for hash-verified transfer
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .venv\Scripts\python.exe packaging\windows\publish_blobs.py
 
       - name: Attach to GitHub Release (optional)
         if: ${{ inputs.create_release }}

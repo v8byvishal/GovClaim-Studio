@@ -25,18 +25,20 @@ if label == "e2e":
     block = " | ".join(ln for ln in lines[start:] if ln.strip())
     if block:
         print(prefix + ascii_line(block, 12000), flush=True)
+elif passed:
+    print("::notice::Windows " + label + " step succeeded", flush=True)
 else:
     keys = ("ERROR", "Error", "error:", "Traceback", "Exception", "FAILED",
             "AssertionError", "FileNotFoundError", "ModuleNotFoundError",
             "RuntimeError", "WinError", "WARNING", "missing", "cannot")
     interesting = [ln for ln in lines if any(k in ln for k in keys)]
-    tail = [ln for ln in lines[-35:] if ln.strip()]
+    tail = [ln for ln in lines[-25:] if ln.strip()]
     emit = []
-    for ln in (interesting[:25] + tail):
+    for ln in (interesting[:20] + tail):
         cleaned = prefix + ascii_line(ln) if ln.strip() else ""
         if cleaned and cleaned not in emit:
             emit.append(cleaned)
-    for ln in emit[-45:]:
+    for ln in emit[-30:]:
         print(ln, flush=True)
 
 summary_path = os.environ.get("GITHUB_STEP_SUMMARY")

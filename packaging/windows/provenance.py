@@ -13,7 +13,8 @@ ZIP = ROOT / "dist" / "GovClaim-Studio-Windows-Portable.zip"
 def main() -> None:
     for label, path in (("LAUNCHER", STAGE / "GovClaim Studio.exe"),
                         ("BACKEND", STAGE / "GovClaimStudio.exe"),
-                        ("ZIP", ZIP)):
+                        ("ZIP", ZIP),
+                        ("INSTALLER", ROOT / "dist" / "GovClaim-Studio-Setup.exe")):
         if path.is_file():
             blob = path.read_bytes()
             print(f"::notice::PROVENANCE {label} {path.name} size={len(blob)} "
