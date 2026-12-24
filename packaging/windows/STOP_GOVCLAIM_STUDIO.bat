@@ -4,7 +4,7 @@ rem  GovClaim Studio - STOP (optional shortcut)
 rem  The easiest way to close the app is the "Exit GovClaim Studio"
 rem  button inside the application or the running status window.
 rem  This bat stops ONLY the GovClaim Studio backend (never other
-rem  programs), needs no admin rights, and uses no PowerShell.
+rem  programs), needs no admin rights, and uses no shell scripting.
 rem ============================================================
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
