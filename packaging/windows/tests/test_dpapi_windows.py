@@ -208,7 +208,7 @@ def test_wrong_key_rejected(monkeypatch):
     store.save(claim)
     other_key = bytes(range(32))              # a different 32-byte key
     monkeypatch.setattr(crypto, "get_key", lambda: other_key)
-    with pytest.raises(ClaimCipherError):
+    with pytest.raises(crypto.ClaimCipherError):
         store.load("cghs", claim.claim_id)
 
 
@@ -228,7 +228,7 @@ def test_tampered_record_rejected_then_restores():
     doc["ct"] = ct[:mid] + replacement + ct[mid + 1:]
     path.write_text(json.dumps(doc), encoding="utf-8")
 
-    with pytest.raises(ClaimCipherError):
+    with pytest.raises(crypto.ClaimCipherError):
         store.load("cghs", claim.claim_id)
 
     path.write_bytes(original)                # restore
