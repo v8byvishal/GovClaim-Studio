@@ -1382,6 +1382,7 @@ class Handler(BaseHTTPRequestHandler):
                 catalogue = self.ctx.cghs_catalogue
             elif scheme == "railway":
                 if len(self.ctx.railway_catalogue) == 0:
+                    self._drain_request_body()
                     self._send_json({
                         "error": "Railway rate matching is pending its own "
                                  "catalogue — CGHS mappings do not apply",
@@ -1389,6 +1390,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 catalogue = self.ctx.railway_catalogue
             else:
+                self._drain_request_body()
                 self._send_json({"error": "unknown scheme"}, 404)
                 return
             length = int(self.headers.get("Content-Length") or 0)
@@ -1672,6 +1674,7 @@ class Handler(BaseHTTPRequestHandler):
         from .railway_rates import export_records_csv
         try:
             if len(self.ctx.railway_catalogue) == 0:
+                self._drain_request_body()
                 self._send_json({
                     "error": "Railway catalogue is pending — nothing to "
                              "export yet"},
