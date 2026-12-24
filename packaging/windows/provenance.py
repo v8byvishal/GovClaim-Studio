@@ -1,4 +1,4 @@
-"""Emit exact binary, DLL and dependency provenance for Windows CI builds."""
+"""Emit exact binary and dependency provenance for Windows CI builds."""
 from __future__ import annotations
 
 import hashlib
@@ -10,32 +10,24 @@ STAGE = ROOT / "dist" / "GovClaim-Studio-Windows-Portable"
 ZIP = ROOT / "dist" / "GovClaim-Studio-Windows-Portable.zip"
 
 
-def notice(message: str) -> None:
-    print("::notice::" + message, flush=True)
-
-
-def describe(path: pathlib.Path, label: str) -> None:
-    if path.is_file():
-        blob = path.read_bytes()
-        notice(f"{label} {path.name} size={len(blob)} "
-               f"sha256={hashlib.sha256(blob).hexdigest()}")
-    else:
-        notice(f"{label} {path.name} MISSING")
-
-
 def main() -> None:
-    describe(STAGE / "GovClaim Studio.exe", "BINARY")
-    describe(STAGE / "GovClaimStudio" / "GovClaimStudio.exe", "BINARY")
-    describe(ZIP, "ZIP")
-    internal = STAGE / "GovClaimStudio" / "_internal"
-    for dll in sorted(internal.glob("*.dll"))[:20]:
-        describe(dll, "DLL")
+    for label, path in (("LAUNCHER", STAGE / "GovClaim Studio.exe"),
+                        ("BACKEND", STAGE / "GovClaimStudio.exe"),
+                        ("ZIP", ZIP)):
+        if path.is_file():
+            blob = path.read_bytes()
+            print(f"::notice::PROVENANCE {label} {path.name} size={len(blob)} "
+                  f"sha256={hashlib.sha256(blob).hexdigest()}", flush=True)
+        else:
+            print(f"::notice::PROVENANCE {label} MISSING", flush=True)
+    versions = []
     for name in ("pyinstaller", "pdfplumber", "cryptography", "fpdf2",
-                 "pypdfium2", "pillow", "pytest"):
+                 "pypdfium2", "pillow", "pytest", "pdfminer.six"):
         try:
-            notice(f"PKG {name}=={meta.version(name)}")
+            versions.append(f"{name}=={meta.version(name)}")
         except meta.PackageNotFoundError:
-            notice(f"PKG {name}=ABSENT")
+            versions.append(f"{name}=ABSENT")
+    print("::notice::PROVENANCE PKGS " + " ".join(versions), flush=True)
 
 
 if __name__ == "__main__":

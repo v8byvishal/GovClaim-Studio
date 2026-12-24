@@ -62,8 +62,8 @@ E2E_PASSPHRASE = "Synthetic-Release-E2E-Pass-2026"
 os.environ["GOVCLAIM_OWNER_PASSPHRASE"] = E2E_PASSPHRASE
 
 STAGE = REPO / "dist" / "GovClaim-Studio-Windows-Portable"
-EXE_PKG = STAGE / "GovClaimStudio"
-EXE = EXE_PKG / "GovClaimStudio.exe"
+EXE_PKG = STAGE
+EXE = STAGE / "GovClaimStudio.exe"
 LAUNCHER = STAGE / "GovClaim Studio.exe"
 ZIP = REPO / "dist" / "GovClaim-Studio-Windows-Portable.zip"
 BASE = "http://127.0.0.1:8765"
@@ -323,23 +323,24 @@ def test_portable_exe_end_to_end():
     print(f"::notice::GovClaim-Studio-Windows-Portable.zip sha256={zip_sha} "
           f"size={ZIP.stat().st_size} entries={len(names)}", flush=True)
     for required_member in (
-            "GovClaimStudio/_internal/app/static/index.html",
-            "GovClaimStudio/_internal/data/catalogue/cghs_rates.json",
-            "GovClaimStudio/_internal/app.py",
-            "GovClaimStudio/_internal/reference/original_legacy_app.zip"):
+            "_internal/app/static/index.html",
+            "_internal/data/catalogue/cghs_rates.json",
+            "_internal/app.py",
+            "_internal/reference/original_legacy_app.zip"):
         assert required_member in names, f"missing bundled resource: {required_member}"
-    assert any(n.startswith("GovClaimStudio/_internal/data/fonts/") for n in names), \
+    assert any(n.startswith("_internal/data/fonts/") for n in names), \
         "missing bundled fonts"
     build_info = (STAGE / "BUILD_INFO.txt").read_text(encoding="utf-8")
     assert "zip_sha256" not in build_info or zip_sha in build_info
     assert "127.0.0.1 only" in build_info
     top = {n.split("/")[0] for n in names}
-    for required in ("GovClaim Studio.exe", "GovClaimStudio",
+    for required in ("GovClaim Studio.exe", "GovClaimStudio.exe", "_internal",
                      "START_GOVCLAIM_STUDIO.bat",
                      "STOP_GOVCLAIM_STUDIO.bat", "README_WINDOWS_ENGLISH.md",
                      "BUILD_INFO.txt"):
         assert required in top, f"{required} missing from zip: {sorted(top)}"
-    assert "GovClaimStudio/GovClaimStudio.exe" in names
+    assert "GovClaimStudio.exe" in names
+    assert "GovClaim Studio.exe" in names
     assert LAUNCHER.is_file(), f"missing one-click launcher: {LAUNCHER}"
     for n in names:
         low = n.lower()

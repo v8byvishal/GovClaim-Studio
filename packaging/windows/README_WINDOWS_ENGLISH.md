@@ -92,7 +92,8 @@ The application shows a readable error message and writes details to
 | File | Purpose |
 | --- | --- |
 | `GovClaim Studio.exe` | **Double-click this to open the app** |
-| `GovClaimStudio\` | Application engine and bundled runtime (do not edit) |
+| `GovClaimStudio.exe` | Local application engine (started automatically; do not run directly) |
+| `_internal\` | Bundled Python runtime and application resources (do not edit) |
 | `START_GOVCLAIM_STUDIO.bat` | Optional start shortcut (calls `GovClaim Studio.exe`) |
 | `STOP_GOVCLAIM_STUDIO.bat` | Optional stop shortcut |
 | `README_WINDOWS_ENGLISH.md` | This guide |

@@ -6,11 +6,14 @@ Run from the repository root after a successful PyInstaller build:
 
 Produces (inside the repo):
 
-    dist/GovClaim-Studio-Windows-Portable/GovClaimStudio/   (exe + runtime)
-    dist/GovClaim-Studio-Windows-Portable/START_GOVCLAIM_STUDIO.bat
-    dist/GovClaim-Studio-Windows-Portable/STOP_GOVCLAIM_STUDIO.bat
-    dist/GovClaim-Studio-Windows-Portable/README_WINDOWS_ENGLISH.md
-    dist/GovClaim-Studio-Windows-Portable/BUILD_INFO.txt
+    dist/GovClaim-Studio-Windows-Portable/
+        GovClaim Studio.exe         (one-click GUI launcher, onedir bootloader)
+        GovClaimStudio.exe          (local HTTP backend, 127.0.0.1 only)
+        _internal\\...              (shared Python runtime + bundled resources)
+        START_GOVCLAIM_STUDIO.bat
+        STOP_GOVCLAIM_STUDIO.bat
+        README_WINDOWS_ENGLISH.md
+        BUILD_INFO.txt
     dist/GovClaim-Studio-Windows-Portable.zip
 
 The ZIP contains ONLY those files — no claims, no keys, no runtime data,
@@ -71,7 +74,7 @@ def build_info() -> str:
         f"python           : {sys.version.split()[0]} "
         f"({platform.machine()})",
         f"pyinstaller      : {PyInstaller.__version__}",
-        "mode             : onedir (console)",
+        "mode             : onedir (windowed launcher + hidden backend)",
         "target_platform  : Windows 10/11 x64",
         "bind_address     : 127.0.0.1 only",
         "user_data        : %LOCALAPPDATA%\\GovClaimStudio",
@@ -86,8 +89,8 @@ def main() -> int:
         print(f"ERROR: {EXE_DIR / 'GovClaimStudio.exe'} not found - "
               "run PyInstaller first.", file=sys.stderr)
         return 1
-    if not (DIST / "GovClaim Studio.exe").is_file():
-        print(f"ERROR: {DIST / 'GovClaim Studio.exe'} not found - "
+    if not (EXE_DIR / "GovClaim Studio.exe").is_file():
+        print(f"ERROR: {EXE_DIR / 'GovClaim Studio.exe'} not found - "
               "run PyInstaller first.", file=sys.stderr)
         return 1
     if not (WINDOWING / "START_GOVCLAIM_STUDIO.bat").is_file():
@@ -97,16 +100,13 @@ def main() -> int:
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
-    # One-click GUI launcher (standalone one-file EXE) at package root.
-    shutil.copy2(DIST / "GovClaim Studio.exe",
-                 STAGE / "GovClaim Studio.exe")
+    # Whole onedir bundle at package root: both EXEs share one _internal
+    # folder, so neither executable self-extracts an embedded archive.
+    shutil.copytree(EXE_DIR, STAGE, dirs_exist_ok=True)
     for name in ("START_GOVCLAIM_STUDIO.bat", "STOP_GOVCLAIM_STUDIO.bat",
                  "README_WINDOWS_ENGLISH.md"):
         shutil.copy2(WINDOWING / name, STAGE / name)
     (STAGE / "BUILD_INFO.txt").write_text(build_info(), encoding="utf-8")
-
-    package = STAGE / "GovClaimStudio"
-    shutil.copytree(EXE_DIR, package)
 
     # Belt-and-braces: refuse to ship forbidden content.
     for path in STAGE.rglob("*"):
