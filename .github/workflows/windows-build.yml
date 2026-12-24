@@ -54,7 +54,12 @@ jobs:
           .venv\Scripts\python.exe -m pip install -r requirements.txt -r packaging\windows\requirements-build.txt
 
       - name: Test suite (Linux-equivalent gate, run on Windows)
-        run: .venv\Scripts\python.exe -m pytest tests -q --tb=short
+        run: |
+          .venv\Scripts\python.exe -m pytest tests -q --tb=short > .pytest_win.log 2>&1
+          if errorlevel 1 (
+            python -c "import pathlib; lines=pathlib.Path('.pytest_win.log').read_text(encoding='utf-8',errors='replace').splitlines(); print('\n'.join('::error::'+l for l in lines[-45:]))"
+            exit /b 1
+          )
 
       - name: DPAPI verification (mandatory, actual Windows)
         run: .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_dpapi_windows.py -v --tb=short
