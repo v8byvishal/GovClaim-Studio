@@ -7,7 +7,11 @@ from pathlib import Path
 log = Path(".pytest_win.log")
 lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else ["(no pytest log)"]
 tail = lines[-60:]
-for line in tail:
+keys = ("FAILED ", "RuntimeError", "AssertionError", "Exception", "E   ",
+        "short test summary", "No module named", "ImportError")
+priority = [ln for ln in lines if any(k in ln for k in keys)][-25:]
+emit = (priority if priority else tail)[-30:]
+for line in emit:
     if line.strip():
         print("::error::" + line[:900], flush=True)
 summary = os.environ.get("GITHUB_STEP_SUMMARY")
