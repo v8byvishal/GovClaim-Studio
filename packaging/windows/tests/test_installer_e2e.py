@@ -51,6 +51,9 @@ START_LNK = (Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" /
              "Start Menu" / "Programs" / "GovClaim Studio" / "GovClaim Studio.lnk")
 BASE = "http://127.0.0.1:8765"
 PASSPHRASE = "Synthetic-Installer-E2E-Pass-2026"
+# The packaged backend reads this on first-launch owner setup; child
+# processes launched by this test inherit it.
+os.environ["GOVCLAIM_OWNER_PASSPHRASE"] = PASSPHRASE
 CREATE_NO_WINDOW = 0x08000000
 LOG = REPO / "dist" / "installer_e2e.log"
 
