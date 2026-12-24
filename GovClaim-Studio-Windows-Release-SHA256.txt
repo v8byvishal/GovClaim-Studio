@@ -1,0 +1,13 @@
+GovClaim Studio - Windows release SHA-256 checksums
+Source: genuine Windows x64 CI run 51598683316, commit 1cc56aa69d170e4aee5d3194c2bba52db27e3688
+Format: <sha256>  <size_bytes>  <filename>
+
+0c97516c9751260fc86fba799af76e67416ebd4bd4ec4b033567142c4dee53ef  31190971  GovClaim-Studio-Setup.exe
+a088c8bb70eafec654bdc162b324518840153e0393968e457513d17a323c40e2  41507264  GovClaim-Studio-Windows-Portable.zip
+7f7fdb03a481bb997e9c8e43ca2c182fc3ea9855b093d8eab10db2b477dce176  2449930  GovClaim-Studio-Source-Release-SecurityFix.zip
+
+Embedded portable-package binaries (also inside GovClaim-Studio-Setup.exe):
+70234e027d9440d49df21d814bb880c645bdbab4728da633f44df88a4c5a64cc  2028622  GovClaim Studio.exe
+d2f85f517d8e15e4962763f50668a74dd2c6ed3fa0973c6e8caf2301c107366c  6981087  GovClaimStudio.exe
+
+All files are UNSIGNED; SentinelOne clearance UNVERIFIED. See SECURITY_INVESTIGATION_REPORT.md.

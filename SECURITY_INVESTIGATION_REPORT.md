@@ -1,6 +1,6 @@
 # Security Investigation Report — SentinelOne Detection on `GovClaim Studio.exe`
 
-**Status: SECURITY BLOCKER — NOT A FINAL RELEASE. SentinelOne clearance UNVERIFIED.**
+**Status: SECURITY BLOCKER — NOT SECURITY-CLEARED FOR PRODUCTION. SentinelOne clearance UNVERIFIED.**
 
 This report documents the reported SentinelOne endpoint detection, the exact
 build provenance we can establish, our source/behaviour audit, the corrective
@@ -168,7 +168,7 @@ are unsigned** and have no Authenticode publisher reputation.
 | --- | --- |
 | Exact flagged binary hash/size comparison | **UNVERIFIED** (quarantined hash not obtainable here; CI provenance documented) |
 | SentinelOne detection name, Threat ID, classification, behaviour | **UNVERIFIED** (no SentinelOne console/licensed endpoint in this environment) |
-| Scan of final EXE and extracted package by SentinelOne | **UNVERIFIED** (no SentinelOne product available; Actions artifact bytes cannot be fetched in this sandbox, so no third-party AV/VT scan of the exact PE was performed) |
+| Scan of final EXE and extracted package by SentinelOne | **UNVERIFIED** (no SentinelOne product or third-party AV/VT scanner available in this environment; exact final CI bytes were later retrieved via GitHub `git/blobs` and SHA-256 verified, see section 8, but never security-scanned) |
 | Vendor false-positive / malicious-component determination | **UNVERIFIED** |
 | Code signature valid and identifying real publisher | **NOT AVAILABLE** (unsigned; no org certificate) |
 | Build provenance and integrity of corrected build | **VERIFIED** (run `51593685089`, SHA-256 above) |
@@ -189,10 +189,50 @@ organization certificate is the durable publisher-trust fix.
 
 ## 7. Release acceptance decision
 
-**NOT ACCEPTED AS A FINAL RELEASE.** The corrected build fixes documented
+**NOT ACCEPTED AS A SECURITY-CLEARED RELEASE.** The corrected build fixes documented
 startup/runtime functionality and removes the onefile extraction trigger, but
 **SentinelOne validation and Authenticode signing remain UNVERIFIED /
 unavailable**. Do not treat passing Windows CI as proof that endpoint security
 will accept the binary, and do not promise zero detections.
+
+---
+
+## 8. Addendum — final per-user installer build (run `51598683316`, commit `1cc56aa`)
+
+After the corrected onedir architectural change, installer packaging was added
+(Inno Setup 6, per-user `%LOCALAPPDATA%\Programs\GovClaim Studio`, Desktop and
+Start Menu shortcuts, HKCU uninstaller, no Run-key/service persistence). The
+final Windows x64 build and full installer E2E (9 checks) plus packaged-EXE E2E
+(13 checks) passed in **run `51598683316`, commit
+`1cc56aa69d170e4aee5d3194c2bba52db27e3688`**; byte-exact CI output was
+retrieved through GitHub `git/blobs` transfer notices and SHA-256 verified.
+
+| Final artifact | Size (bytes) | SHA-256 |
+| --- | ---: | --- |
+| `GovClaim-Studio-Setup.exe` (Inno Setup stub + embedded onedir payload) | 31,190,971 | `0c97516c9751260fc86fba799af76e67416ebd4bd4ec4b033567142c4dee53ef` |
+| `GovClaim-Studio-Windows-Portable.zip` (694 entries, CRC OK) | 41,507,264 | `a088c8bb70eafec654bdc162b324518840153e0393968e457513d17a323c40e2` |
+| Embedded `GovClaim Studio.exe` (onedir launcher, x64) | 2,028,622 | `70234e027d9440d49df21d814bb880c645bdbab4728da633f44df88a4c5a64cc` |
+| Embedded `GovClaimStudio.exe` (onedir backend, x64) | 6,981,087 | `d2f85f517d8e15e4962763f50668a74dd2c6ed3fa0973c6e8caf2301c107366c` |
+
+**Unresolved security status for these exact final hashes:**
+
+- **SentinelOne determination: UNVERIFIED.** No SentinelOne console/licensed
+  scanner, vendor submission result, detection name, Threat ID, or hash-based
+  clearance exists for the final installer or the two embedded EXEs. The
+  original quarantined file's exact SHA-256 also remains unconfirmed.
+- **Authenticode: NOT AVAILABLE.** Both embedded EXEs and the Inno Setup
+  installer stub are unsigned; no organization-controlled OV/EV certificate is
+  available. SmartScreen/EDR reputation cannot be established by a self-signed
+  certificate.
+- **No third-party AV/VT scan of the exact PE bytes** was possible in this
+  environment (only build provenance, SHA-256 integrity and genuine Windows
+  functional E2E were verified).
+
+The authorised SentinelOne/IT administrator should submit the four exact hashes
+above (plus the historically flagged
+`6dd9fdc59d46442e5aee9098a1d391c1f7aef691e4bd34ddb9059304cf739e37`) for an
+official classification. Any hash-based clearance applies only to that exact
+hash; a rebuild invalidates it. Do not disable EDR, add exclusions, restore
+quarantine, obfuscate or modify behaviour to evade detection.
 
 *Claims produced by the application remain drafts requiring human verification.*
