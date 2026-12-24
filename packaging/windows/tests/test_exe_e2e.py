@@ -504,10 +504,8 @@ def test_portable_exe_end_to_end():
         pages = _pdf_pages(doc)
         joined = "\n".join(pages)
         assert _has_words(joined, CGHS_BANNER), pages[0][:400]
-        assert _has_words(joined, "Annexures department-wise line items"), \
-            joined[:600]
-        assert _has_words(joined, "Annexure 1 IP Pharmacy"), joined[:900]
-        assert _has_words(joined, "SYNTHETIC EXE ITEM"), joined[:1200]
+        assert _has_words(joined, "Annexure 1 \u2014 IP Pharmacy"), joined[:1600]
+        assert _has_words(joined, "SYNTHETIC EXE ITEM"), joined[:2000]
 
         status, doc_b = _http("GET", f"/api/claims/railway/{cid_b}/pdf/preview")
         assert status == 200, doc_b

@@ -173,9 +173,14 @@ def _start_backend(backend: Path) -> tuple[subprocess.Popen | None, str]:
         fh.write(f"\n--- launcher start {_dt.datetime.now().isoformat()} ---\n")
         fh.flush()
         flags = CREATE_NO_WINDOW if os.name == "nt" else 0
+        # The launcher owns browser auto-open; prevent the backend from
+        # opening a second tab (frozen server checks this env var).
+        env = dict(os.environ)
+        env["GOVCLAIM_NO_BROWSER"] = "1"
         proc = subprocess.Popen(
             [str(backend)], stdout=fh, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, creationflags=flags, close_fds=True,
+            env=env,
         )
         log(f"started backend PID {proc.pid}: {backend}")
         return proc, ""
