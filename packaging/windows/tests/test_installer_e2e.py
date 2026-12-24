@@ -88,20 +88,32 @@ def _shortcut_target(lnk: Path) -> str:
         return g
 
     clsid = guid("{00021401-0000-0000-C000-000000000046}")
-    iid = guid("{000214F9-0000-0000-C000-000000000046}")
+    iid_link = guid("{000214F9-0000-0000-C000-000000000046}")
+    iid_persist = guid("{0000010B-0000-0000-C000-000000000046}")
     ptr = ctypes.c_void_p()
     hr = ole32.CoCreateInstance(ctypes.byref(clsid), None, 1,
-                                ctypes.byref(iid), ctypes.byref(ptr))
+                                ctypes.byref(iid_link), ctypes.byref(ptr))
     assert hr == 0, f"CoCreateInstance failed: {hr}"
     vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
-    # IShellLinkW vtable: 0..2 = IUnknown, 3 = GetPath, 4 = GetIDList, ...
+    query = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p,
+                               ctypes.c_void_p, ctypes.c_void_p)(vtbl[0])
+    persist = ctypes.c_void_p()
+    hr = query(ptr, ctypes.byref(iid_persist), ctypes.byref(persist))
+    assert hr == 0, f"QueryInterface(IPersistFile) failed: {hr}"
+    pvtbl = ctypes.cast(persist, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    # IPersistFile vtable: 0..2 = IUnknown, 3 = GetClassID, 4 = IsDirty, 5 = Load
+    load = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p,
+                              wintypes.LPCWSTR, wintypes.DWORD)(pvtbl[5])
+    hr = load(persist, str(lnk), 0)  # STGM_READ
+    assert hr == 0, f"IPersistFile::Load failed: {hr}"
+    # IShellLinkW vtable: 0..2 = IUnknown, 3 = GetPath
     get_path = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p,
                                   wintypes.LPWSTR, ctypes.c_int,
                                   ctypes.c_void_p, wintypes.DWORD)(vtbl[3])
-    release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
     buf = ctypes.create_unicode_buffer(2048)
     hr = get_path(ptr, buf, len(buf), None, 0)
-    release(ptr)
+    ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(pvtbl[2])(persist)
+    ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])(ptr)
     ole32.CoUninitialize()
     assert hr == 0, f"IShellLinkW::GetPath failed: {hr}"
     return buf.value
