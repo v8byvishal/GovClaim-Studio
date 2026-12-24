@@ -352,12 +352,37 @@ class Handler(BaseHTTPRequestHandler):
             f"Path=/; Max-Age={max_age}",
         )
 
+    def _drain_request_body(self, limit: int = 5_000_000) -> None:
+        """Consume any unread request body before sending an early 401/403.
+
+        On Windows, closing a socket while unread request bytes remain can
+        trigger TCP RST (WSAECONNABORTED / WinError 10053) in the client, so
+        even a valid JSON error response never reaches the caller. Draining a
+        bounded prefix before authorization keeps error responses readable.
+        """
+        try:
+            remaining = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            return
+        if remaining <= 0:
+            return
+        remaining = min(remaining, limit)
+        while remaining > 0:
+            try:
+                chunk = self.rfile.read(min(remaining, 65536))
+            except (OSError, TimeoutError):
+                return
+            if not chunk:
+                return
+            remaining -= len(chunk)
+
     def _authorize(self, method: str, route: str) -> dict | None:
         """Enforce Owner/Admin authentication and CSRF; send 401/403 on failure.
 
         Returns the live session dict when allowed, otherwise None (a response
         has already been sent).
         """
+        self._drain_request_body()
         auth = getattr(self.ctx, "auth", None)
         if auth is None:
             self._send_json({"error": "owner authentication unavailable",
