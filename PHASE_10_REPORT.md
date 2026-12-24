@@ -8,16 +8,16 @@ GitHub Actions workflow `Windows Portable Build` — not from a Linux build.
 
 | Field | Value |
 | --- | --- |
-| Workflow run | `51588549558` (success, all steps green) |
-| Commit | `eef2e23` on `arena/b91d62fe-govclaim-studio` (report-only edits after this build do not affect packaged bytes) |
+| Workflow run | `51589143355` (success, all steps green) |
+| Commit | `243f7c7` on `arena/b91d62fe-govclaim-studio` (only `PHASE_10_REPORT.md` was updated afterwards; no packaged input changed except the `git_commit` line in `BUILD_INFO.txt`) |
 | Artifact | `GovClaim-Studio-Windows-Portable` (Actions artifact on the run) |
-| Portable ZIP size | `48,929,021` bytes |
-| Portable ZIP SHA-256 | `50db0bcf974e96e2c878e0d107b4e019c2c96ae75a8fa4c0877ba1bb87f60879` |
+| Portable ZIP size | `48,929,378` bytes |
+| Portable ZIP SHA-256 | `221a4096b3f879c0f3f5481c25e3e355429b8d163fa6af089d085dcd3a85b72e` |
 | ZIP entries | `691`, CRC verified (`zipfile.testzip() is None`) |
 | Annotations | 26 notices, 1 runner Node deprecation warning, **0 failures** |
 
 Download the ZIP from the run's artifact:
-`https://github.com/v8byvishal/GovClaim-Studio/actions/runs/51588549558`
+`https://github.com/v8byvishal/GovClaim-Studio/actions/runs/51589143355`
 → **Artifacts → GovClaim-Studio-Windows-Portable**.
 No GitHub Release was published.
 
