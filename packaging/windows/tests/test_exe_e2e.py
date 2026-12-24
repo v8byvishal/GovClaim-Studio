@@ -183,6 +183,21 @@ def _start() -> subprocess.Popen:
     return _proc
 
 
+def _wait_launcher_exit(timeout: int = 30) -> None:
+    if _proc is None:
+        return
+    try:
+        _proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        def _tail(path: Path) -> str:
+            return (path.read_text(encoding="utf-8", errors="replace")[-2500:]
+                    if path.is_file() else "(missing)")
+        raise AssertionError(
+            f"launcher PID {_proc.pid} did not exit within {timeout}s; "
+            f"launcher.log:\n{_tail(LOG_DIR / 'launcher.log')}\n"
+            f"backend.log:\n{_tail(LOG_DIR / 'backend.log')}")
+
+
 def _stop_via_exit_control() -> None:
     """Use the in-application authenticated Exit control."""
     data = json.dumps({"passphrase": E2E_PASSPHRASE}).encode("utf-8")
@@ -200,7 +215,7 @@ def _stop_via_exit_control() -> None:
     assert out["status"] == "shutting_down", out
     _wait_free()
     if _proc and _proc.poll() is None:
-        _proc.wait(timeout=30)
+        _wait_launcher_exit()
 
 
 def _stop_via_bat() -> str:
@@ -441,7 +456,7 @@ def test_portable_exe_end_to_end():
         assert "stopped" in out.lower() or "not appear" in out.lower(), out
         _wait_free()
         if _proc and _proc.poll() is None:
-            _proc.wait(timeout=30)
+            _wait_launcher_exit()
         _start()
         _wait_listening()
         status, claim = _http("GET", f"/api/claims/cghs/{cid_a}")
@@ -453,7 +468,7 @@ def test_portable_exe_end_to_end():
         assert "stopped" in out.lower() or "not appear" in out.lower(), out
         _wait_free()
         if _proc and _proc.poll() is None:
-            _proc.wait(timeout=30)
+            _wait_launcher_exit()
         _start()
         _wait_listening()
         status, claim_b = _http("GET", f"/api/claims/railway/{cid_b}")
