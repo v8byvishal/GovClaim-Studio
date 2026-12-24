@@ -9,8 +9,9 @@ lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is
 tail = lines[-60:]
 keys = ("FAILED ", "RuntimeError", "AssertionError", "Exception", "E   ",
         "short test summary", "No module named", "ImportError")
+failed = [ln for ln in lines if ln.startswith("FAILED ")][-10:]
 priority = [ln for ln in lines if any(k in ln for k in keys)][-25:]
-emit = (priority if priority else tail)[-30:]
+emit = (failed + priority if priority else tail)[-30:]
 for line in emit:
     if line.strip():
         safe = line[:900].encode("ascii", "replace").decode("ascii")
