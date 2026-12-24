@@ -19,7 +19,7 @@ if exist "%PIDFILE%" (
   if defined PID (
     tasklist /FI "PID eq !PID!" 2>nul | find /i "GovClaimStudio.exe" >nul
     if not errorlevel 1 (
-      echo Stopping GovClaim Studio (PID !PID!) ...
+      echo Stopping GovClaim Studio PID !PID! ...
       taskkill /PID !PID! /T /F >nul 2>&1
       set "KILLED=1"
     ) else (
@@ -44,6 +44,5 @@ if "!KILLED!"=="1" (
 ) else (
   echo GovClaim Studio does not appear to be running.
 )
-echo (Claims and settings in %%LOCALAPPDATA%%\GovClaimStudio are untouched.)
-pause
+echo Claims and settings in %%LOCALAPPDATA%%\GovClaimStudio are untouched.
 endlocal & exit /b 0
