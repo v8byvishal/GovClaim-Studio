@@ -15,6 +15,9 @@
 name: Windows Portable Build
 
 on:
+  push:
+    branches:
+      - arena/b91d62fe-govclaim-studio
   workflow_dispatch:
     inputs:
       create_release:
