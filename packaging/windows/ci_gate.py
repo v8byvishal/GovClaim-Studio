@@ -11,7 +11,9 @@ KNOWN_ABSENT_INPUT_FAILURES = {
     "tests/test_preservation.py::test_ui_working_copy_is_separate_from_original",
 }
 
-log = Path(".pytest_win.log")
+import sys
+
+log = Path(sys.argv[1] if len(sys.argv) > 1 else ".pytest_win.log")
 lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else []
 failed = set(re.findall(r"^FAILED\s+(\S+)", "\n".join(lines), re.M))
 unexpected = failed - KNOWN_ABSENT_INPUT_FAILURES
