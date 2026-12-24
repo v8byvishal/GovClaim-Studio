@@ -321,8 +321,10 @@ def import_catalogue(*, verify_sha256: bool = True) -> dict:
         "records": records,
     }
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
-    OUT_JSON.write_text(json.dumps(payload, indent=1, ensure_ascii=False),
-                        encoding="utf-8")
+    # Write exact UTF-8/LF bytes: text-mode write_text() would emit CRLF on
+    # Windows and change the byte-for-byte catalogue checksum.
+    OUT_JSON.write_bytes(
+        json.dumps(payload, indent=1, ensure_ascii=False).encode("utf-8"))
     return payload
 
 
