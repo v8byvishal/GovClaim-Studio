@@ -71,10 +71,17 @@ jobs:
       - name: Build portable EXE + assemble ZIP
         run: |
           set "PYTHON=%CD%\.venv\Scripts\python.exe"
-          packaging\windows\build_windows.bat
+          packaging\windows\build_windows.bat > .build_win.log 2>&1
+          set "BUILD_RC=%ERRORLEVEL%"
+          .venv\Scripts\python.exe packaging\windows\ci_log.py .build_win.log build
+          exit /b %BUILD_RC%
 
       - name: Packaged-EXE end-to-end (13 checks)
-        run: .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_exe_e2e.py -v --tb=short -s
+        run: |
+          .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_exe_e2e.py -v --tb=short -s > .e2e_win.log 2>&1
+          set "E2E_RC=%ERRORLEVEL%"
+          .venv\Scripts\python.exe packaging\windows\ci_log.py .e2e_win.log e2e
+          exit /b %E2E_RC%
 
       - name: Record build facts + checksums in the job summary
         run: |
