@@ -5,13 +5,18 @@ Run from the repository root:
 
     pyinstaller --noconfirm --clean packaging/windows/GovClaimStudio.spec
 
-Layout produced (dist/GovClaimStudio/):
-    GovClaimStudio.exe      backend local HTTP server (127.0.0.1 only)
-    GovClaim Studio.exe     one-click GUI launcher (windowed, no console)
-    _internal\\...          Python runtime + dependencies + bundled
-                            resources (app/static, data/fonts,
-                            data/catalogue/cghs_rates.json,
-                            app.py, reference/original_legacy_app.zip)
+Layout produced:
+    dist/GovClaim Studio.exe        one-file GUI launcher (windowed, no console)
+    dist/GovClaimStudio/
+        GovClaimStudio.exe          backend local HTTP server (127.0.0.1 only)
+        _internal\\...              Python runtime + dependencies + bundled
+                                    resources (app/static, data/fonts,
+                                    data/catalogue/cghs_rates.json,
+                                    app.py, reference/original_legacy_app.zip)
+
+The launcher is built as a standalone one-file EXE so the copy at the root
+of the portable package needs no sibling _internal directory; it locates
+GovClaimStudio\\GovClaimStudio.exe relative to its own executable.
 
 Bundled explicitly because PyInstaller cannot see them through dynamic
 imports or ``Path(__file__)`` resolution alone:
@@ -105,6 +110,8 @@ backend_exe = EXE(
 )
 
 # One-click launcher: stdlib-only GUI (ctypes Win32), no console window.
+# Built as a one-file EXE (exclude_binaries=False) so it can live at the
+# portable package root without a sibling _internal folder.
 launcher_a = Analysis(
     [str(SPEC_DIR / "launcher.py")],
     pathex=[str(ROOT)],
@@ -121,8 +128,9 @@ launcher_pyz = PYZ(launcher_a.pure)
 launcher_exe = EXE(
     launcher_pyz,
     launcher_a.scripts,
-    [],
-    exclude_binaries=True,
+    launcher_a.binaries,
+    launcher_a.datas,
+    exclude_binaries=False,
     name="GovClaim Studio",
     debug=False,
     bootloader_ignore_signals=False,
@@ -135,7 +143,6 @@ launcher_exe = EXE(
 
 coll = COLLECT(
     backend_exe,
-    launcher_exe,
     a.binaries,
     a.datas,
     strip=False,

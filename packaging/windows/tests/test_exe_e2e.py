@@ -119,12 +119,16 @@ def _wait_listening(timeout=120) -> None:
             except Exception:
                 pass
         time.sleep(0.75)
+    def _tail(path: Path) -> str:
+        return (path.read_text(encoding="utf-8", errors="replace")[-2500:]
+                if path.is_file() else "(missing)")
+
     raise AssertionError(
-        f"port 8765 not ready within {timeout}s; "
-        f"log tail:\n{_log_tail()}\nlauncher log:\n"
-        f"{(LOG_DIR / 'launcher.log').read_text(encoding='utf-8', errors='replace')[-1500:]}"
-        if (LOG_DIR / "launcher.log").is_file() else
-        f"port 8765 not ready within {timeout}s; log tail:\n{_log_tail()}")
+        f"port 8765 not ready within {timeout}s; exit={_proc.poll() if _proc else None}; "
+        f"stdout:\n{_log_tail()}\n"
+        f"launcher.log:\n{_tail(LOG_DIR / 'launcher.log')}\n"
+        f"backend.log:\n{_tail(LOG_DIR / 'backend.log')}\n"
+        f"files in {SANDBOX}:\n{[str(p.relative_to(SANDBOX)) for p in SANDBOX.rglob('*')][:40]}")
 
 
 def _wait_free(timeout=30) -> None:
