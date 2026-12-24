@@ -1,8 +1,9 @@
-"""Windows CI gate: surface pytest output and allow only the 3 known absent-input failures."""
+"""Windows CI gates: surface pytest output and enforce expected failure sets."""
 from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
 KNOWN_ABSENT_INPUT_FAILURES = {
@@ -11,12 +12,13 @@ KNOWN_ABSENT_INPUT_FAILURES = {
     "tests/test_preservation.py::test_ui_working_copy_is_separate_from_original",
 }
 
-import sys
-
 log = Path(sys.argv[1] if len(sys.argv) > 1 else ".pytest_win.log")
+mode = sys.argv[2] if len(sys.argv) > 2 else ("dpapi" if "dpapi" in log.name.lower() else "suite")
+expected = set() if mode == "dpapi" else KNOWN_ABSENT_INPUT_FAILURES
+
 lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else []
 failed = set(re.findall(r"^FAILED\s+(\S+)", "\n".join(lines), re.M))
-unexpected = failed - KNOWN_ABSENT_INPUT_FAILURES
+unexpected = failed - expected
 keys = ("FAILED ", "RuntimeError", "AssertionError", "Exception", "E   ",
         "short test summary", "No module named", "ImportError")
 priority = [ln for ln in lines if any(k in ln for k in keys)][-25:]
@@ -28,10 +30,13 @@ for line in emit:
 summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
 if summary_path:
     with open(summary_path, "a", encoding="utf-8") as fh:
-        fh.write("## Windows pytest summary\n\n```\n")
+        fh.write(f"## Windows {mode} pytest summary\n\n```\n")
         fh.write("\n".join(lines[-60:]) + "\n```\n")
-        if not unexpected and failed == KNOWN_ABSENT_INPUT_FAILURES:
-            fh.write("\nOnly the 3 documented absent-input preservation failures occurred.\n")
-if unexpected or failed != KNOWN_ABSENT_INPUT_FAILURES:
+        if not unexpected and failed == expected:
+            if mode == "dpapi":
+                fh.write("\nAll actual-Windows DPAPI checks passed.\n")
+            else:
+                fh.write("\nOnly the 3 documented absent-input preservation failures occurred.\n")
+if unexpected or failed != expected or not lines:
     raise SystemExit(1)
-print("Windows pytest gate: only the 3 known absent-input failures; proceeding")
+print(f"Windows {mode} gate: expected failures = {len(expected)}, actual = {len(failed)}; proceeding")

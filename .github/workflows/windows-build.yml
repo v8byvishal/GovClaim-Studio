@@ -66,7 +66,7 @@ jobs:
       - name: DPAPI verification (mandatory, actual Windows)
         run: |
           .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_dpapi_windows.py -v --tb=short > .dpapi_win.log 2>&1
-          .venv\Scripts\python.exe packaging\windows\ci_gate.py .dpapi_win.log
+          .venv\Scripts\python.exe packaging\windows\ci_gate.py .dpapi_win.log dpapi
 
       - name: Build portable EXE + assemble ZIP
         run: |
