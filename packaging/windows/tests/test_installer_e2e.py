@@ -94,9 +94,10 @@ def _shortcut_target(lnk: Path) -> str:
                                 ctypes.byref(iid), ctypes.byref(ptr))
     assert hr == 0, f"CoCreateInstance failed: {hr}"
     vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    # IShellLinkW vtable: 0..2 = IUnknown, 3 = GetPath, 4 = GetIDList, ...
     get_path = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p,
                                   wintypes.LPWSTR, ctypes.c_int,
-                                  ctypes.c_void_p, wintypes.DWORD)(vtbl[6])
+                                  ctypes.c_void_p, wintypes.DWORD)(vtbl[3])
     release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
     buf = ctypes.create_unicode_buffer(2048)
     hr = get_path(ptr, buf, len(buf), None, 0)
