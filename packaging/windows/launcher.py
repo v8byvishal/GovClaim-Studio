@@ -258,7 +258,7 @@ def _window(message: str) -> None:
     from ctypes import wintypes
 
     user32 = _user32
-    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    kernel32 = _kernel32
 
     # LRESULT is LONG_PTR (pointer-width signed); ctypes.wintypes does not
     # define it on Python 3.13, so use c_ssize_t explicitly.
@@ -275,8 +275,8 @@ def _window(message: str) -> None:
             ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR),
         ]
 
-    user32.GetModuleHandleW.restype = wintypes.HMODULE
-    user32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
     user32.RegisterClassW.restype = wintypes.ATOM
     user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
     user32.CreateWindowExW.restype = wintypes.HWND
@@ -301,6 +301,8 @@ def _window(message: str) -> None:
     user32.PostQuitMessage.argtypes = [ctypes.c_int]
     user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.UpdateWindow.argtypes = [wintypes.HWND]
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
 
     def wndproc(hwnd, umsg, wparam, lparam):
         if umsg == WM_COMMAND and (wparam & 0xFFFF) == BUTTON_EXIT:
@@ -338,7 +340,7 @@ def _window(message: str) -> None:
     wc = WNDCLASSW()
     wc.style = 0
     wc.lpfnWndProc = callback
-    wc.hInstance = user32.GetModuleHandleW(None)
+    wc.hInstance = kernel32.GetModuleHandleW(None)
     wc.hbrBackground = ctypes.c_void_p(6)  # COLOR_BTNFACE + 1
     wc.lpszClassName = "GovClaimStudioStatusWindow"
     user32.RegisterClassW(ctypes.byref(wc))
