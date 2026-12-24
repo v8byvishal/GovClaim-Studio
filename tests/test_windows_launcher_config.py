@@ -44,7 +44,7 @@ def test_spec_bundles_frozen_resources_and_both_executables():
                   'name="GovClaimStudio"', 'name="GovClaim Studio"',
                   "console=True", "console=False"):
         assert token in spec, token
-    assert "[backend_exe, launcher_exe]" in spec
+    assert "COLLECT(\n    backend_exe,\n    launcher_exe," in spec
 
 
 def test_entry_guard_uses_resource_root_without_weakening_checks():
