@@ -1,5 +1,13 @@
 # Phase 10 — Windows x64 Portable Startup Repair & Verified Release
 
+> **SUPERSEDED — SECURITY BLOCKER:** the onefile launcher documented below
+> triggered SentinelOne `"Detected suspicious file"` / `"Suspicious file executed"`
+> on the user's endpoint. This report describes *runtime* verification only,
+> not security acceptance. See `SECURITY_INVESTIGATION_REPORT.md` for the
+> exact detection findings, corrected onedir build (`51593685089`), signing
+> limitation and UNVERIFIED SentinelOne status. **Do not deploy the onefile
+> build described in this historical report.**
+
 All Windows claims in this report come from the **actual Windows runner**
 (`windows-latest`, Windows x64, Python 3.13.17, PyInstaller 6.22.3) in
 GitHub Actions workflow `Windows Portable Build` — not from a Linux build.
