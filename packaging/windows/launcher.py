@@ -402,11 +402,21 @@ def main() -> int:
         _user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR,
                                         wintypes.LPCWSTR, wintypes.UINT]
         _user32.MessageBoxW.restype = ctypes.c_int
+        _user32.FindWindowW.restype = wintypes.HWND
+        _user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        _user32.SetForegroundWindow.argtypes = [wintypes.HWND]
         if not _acquire_single_instance():
-            _msgbox("GovClaim Studio is already running.\n\n"
-                    "Use the 'GovClaim Studio — Running' window (or its "
-                    "'Exit GovClaim Studio' button) to close it.",
-                    "GovClaim Studio", MB_OK | MB_ICONINFORMATION)
+            log("duplicate launcher refused by single-instance mutex; focusing running app")
+            try:
+                hwnd_existing = _user32.FindWindowW(None, "GovClaim Studio — Running")
+                if hwnd_existing:
+                    _user32.ShowWindow(hwnd_existing, 9)  # SW_RESTORE
+                    _user32.SetForegroundWindow(hwnd_existing)
+                ok = webbrowser.open(URL + "/")
+                log(f"duplicate launch reopened browser: {bool(ok)}")
+            except Exception as exc:
+                log(f"duplicate launch focus/browser error: {type(exc).__name__}: {exc}")
             return 0
 
     try:
