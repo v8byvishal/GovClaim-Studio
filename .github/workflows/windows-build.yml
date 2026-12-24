@@ -51,7 +51,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv\Scripts\python.exe -m pip install --upgrade pip
-          .venv\Scripts\python.exe -m pip install -r requirements.txt -r packaging\windows\requirements-build.txt
+          .venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt -r packaging\windows\requirements-build.txt
 
       - name: Test suite (Linux-equivalent gate, run on Windows)
         run: |
