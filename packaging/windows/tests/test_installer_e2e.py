@@ -165,13 +165,20 @@ def _http(method: str, path: str, payload=None, headers=None, timeout=20):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read()
-            return resp.status, (json.loads(body) if body else {}), dict(resp.headers)
+            return resp.status, _decode_body(body), dict(resp.headers)
     except urllib.error.HTTPError as exc:
         body = exc.read()
-        try:
-            return exc.code, (json.loads(body) if body else {}), dict(exc.headers)
-        except Exception:
-            return exc.code, {"raw": body[:200].decode("utf-8", "replace")}, dict(exc.headers)
+        return exc.code, _decode_body(body), dict(exc.headers)
+
+
+def _decode_body(body: bytes):
+    """Parse JSON API responses; static assets return their raw text."""
+    if not body:
+        return {}
+    try:
+        return json.loads(body)
+    except Exception:
+        return body.decode("utf-8", "replace")
 
 
 def _login():
