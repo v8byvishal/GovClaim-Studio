@@ -61,10 +61,7 @@ jobs:
       - name: Test suite (Linux-equivalent gate, run on Windows)
         run: |
           .venv\Scripts\python.exe -m pytest tests -q --tb=short > .pytest_win.log 2>&1
-          if errorlevel 1 (
-            .venv\Scripts\python.exe packaging\windows\ci_annotate.py
-            exit /b 1
-          )
+          .venv\Scripts\python.exe packaging\windows\ci_gate.py
 
       - name: DPAPI verification (mandatory, actual Windows)
         run: .venv\Scripts\python.exe -m pytest packaging\windows\tests\test_dpapi_windows.py -v --tb=short
