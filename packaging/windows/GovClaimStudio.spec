@@ -134,7 +134,8 @@ launcher_exe = EXE(
 )
 
 coll = COLLECT(
-    [backend_exe, launcher_exe],
+    backend_exe,
+    launcher_exe,
     a.binaries,
     a.datas,
     strip=False,
