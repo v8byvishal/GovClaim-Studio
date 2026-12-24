@@ -1,0 +1,18 @@
+# Enforce deterministic line endings so hash-pinned source files
+# (app.py secure launcher, preserved HTML references) keep identical
+# SHA-256 checksums on Windows and Linux checkouts.
+*.py    text eol=lf
+*.html  text eol=lf
+*.txt   text eol=lf
+*.md    text eol=lf
+*.json  text eol=lf
+*.spec  text eol=lf
+*.yml   text eol=lf
+*.csv   text eol=lf
+*.bat   text eol=crlf
+
+*.zip   binary
+*.xlsx  binary
+*.ttf   binary
+*.pdf   binary
+*.png   binary
