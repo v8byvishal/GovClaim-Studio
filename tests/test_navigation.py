@@ -1,79 +1,66 @@
-"""Phase 1 test: UI screen inventory, navigation wiring, single active page."""
+"""Phase 2 test: reference workspace layout, scheme switch and wiring."""
 import re
 from pathlib import Path
 
 HTML = Path(__file__).resolve().parent.parent / "app" / "static" / "index.html"
-
-EXPECTED_SCREENS = ("cghs", "railway", "saved", "settings")
 
 
 def _html() -> str:
     return HTML.read_text(encoding="utf-8")
 
 
-def test_all_four_screens_exist():
+def test_reference_two_column_layout_and_sticky_header():
     html = _html()
-    for screen in EXPECTED_SCREENS:
-        assert f'id="page-{screen}"' in html, f"missing screen page-{screen}"
+    assert "grid-template-columns:290px minmax(0,1fr)" in html
+    assert "background:#0b4f4d" in html and "position:sticky;top:0" in html
+    assert "#e9eeee" in html and "#ffd166" in html
+    assert '<header>' in html and '<aside id="aside">' in html
+    assert '<section id="section">' in html
+    assert 'id="final-bill"' in html      # live Final Bill rendered from backend data
 
 
-def test_only_one_screen_active_on_load():
-    """Regression: the starter loaded both scheme pages with .active."""
+def test_single_scheme_active_and_owner_identity():
     html = _html()
-    active_sections = re.findall(r'<section class="[^"]*active[^"]*" id="page-(\w+)"', html)
-    active_sections += re.findall(r'id="page-(\w+)"[^>]*class="[^"]*active', html)
-    assert active_sections == ["cghs"], f"expected only page-cghs active, got {active_sections}"
+    assert 'data-s="CGHS" class="on"' in html
+    assert 'data-s="Railway">Railway' in html
+    assert "Vishal Chauhan · OWNER · ADMIN" in html
+    assert 'id="owner"' in html
+    assert 'type="password"' not in html
+    assert "Enter PIN" not in html and "hardcoded" not in html
 
 
-def test_nav_buttons_cover_all_screens():
+def test_workspace_controls_present():
     html = _html()
-    nav_pages = re.findall(r'<button class="nav-btn[^"]*" data-page="(\w+)"', html)
-    assert nav_pages == list(EXPECTED_SCREENS)
+    for marker in (
+        'id="w"', 'id="c"', 'id="q"', 'id="add"', 'id="pt"',
+        'id="parse"', 'id="load"', 'id="fq"', 'id="mn"', 'id="mq"',
+        'id="mr"', 'id="mi"', 'id="sq"', 'id="un"', 'id="sv"',
+        'id="pr"', 'id="pdf"', 'id="vw"', 'id="cv"', 'id="ps"',
+    ):
+        assert marker in html, f"missing workspace control {marker}"
 
 
 def test_navigation_wiring_present():
     html = _html()
-    # main navigation handler + breadcrumb update + jump buttons
-    assert "querySelectorAll('[data-page]')" in html
-    assert "$('breadcrumb').textContent" in html
-    assert 'data-jump="cghs"' in html
+    assert "querySelectorAll('button[data-s]')" in html
+    assert "const $=q=>document.querySelector(q)" in html
+    assert "data-open=" in html
+    assert "data-st=" in html
+    assert "@media print" in html
+    assert "@media(max-width:750px)" in html
 
 
-def test_generate_claim_enabled_on_both_schemes():
-    """Phase 9 rename: Finalize Draft PDF is a real, enabled action on
-    both scheme screens (element ids stay exactly as Phase 1 named
-    them; Phase 9 renamed the label so no draft implies official
-    submission format)."""
+def test_save_and_pdf_actions_use_real_endpoints():
     html = _html()
-    for btn_id in ("generateClaim", "rwGenerateClaim"):
-        match = re.search(rf'<button[^>]*id="{btn_id}"[^>]*>([^<]*)', html)
-        assert match, f"missing {btn_id}"
-        assert "disabled" not in match.group(0), \
-            f"{btn_id} must be enabled now that the PDF backend exists"
-        assert match.group(1).strip() == "Finalize Draft PDF", match.group(1)
-    # both draft actions exist per scheme
-    assert html.count("Preview Draft PDF") == 2
-    assert html.count("Finalize Draft PDF") == 2
-    # the pre-rename label must be gone everywhere
-    assert "Finalize Claim PDF" not in html
-    # endpoints wired
-    assert "/pdf/preview" in html
-    assert "/pdf/finalize" in html
-
-
-def test_no_placeholder_save_toasts():
-    """Save operations must be real (wired to the local data service),
-    not placeholder alerts."""
-    html = _html()
+    assert "api('claims'" in html
+    assert "'/api/bill/pdf'" in html
+    assert "api('bill/preview'" in html
     assert "Encrypted claim saving will be connected" not in html
-    assert "Encrypted draft saving will be connected" not in html
-    assert "window.GCS.saveDraft(scheme)" in html
 
 
-def test_ward_notes_keep_procedure_only_language():
-    """Ward notes still document the rules but no calculation exists in Phase 1."""
+def test_ward_notes_document_direct_master_rates():
     html = _html()
-    assert "× 1.10" in html and "× 1.15" in html and "× 1.00" in html
-    assert "Medicines and consumables remain unchanged" in html
-    # no multiplier arithmetic implemented in the UI yet
-    assert "1.10*" not in html.replace(" ", "")
+    assert "Exact selected-ward master rate" in html
+    assert "no CGHS fallback" in html
+    assert "WARD_MULTIPLIERS" not in html
+    assert "× 1.10" not in html and "× 1.15" not in html

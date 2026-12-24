@@ -17,13 +17,13 @@ Hard rules:
   generation time; approved merges are shown as a linked presentation
   whose amount is counted ONCE and never added to annexure totals;
   composite ``+``/``++`` references stay on their single source row.
-* Rates follow Phase 5/7: approved mappings are shown separately from
-  candidates (a candidate rate is never presented as approved), ward
-  multipliers are labels for identified procedures only, and no
-  production calculation runs while the base-rate column is
-  unconfirmed. Scheme isolation: a CGHS document never contains Railway
-  data and a Railway document never contains CGHS data — not even as
-  wording.
+* Rates use the three CGHS ward master workbooks directly (2,594 codes):
+  approved mappings are shown separately from candidates (a candidate rate
+  is never presented as approved), there are NO ward multipliers or base
+  column, and non-numeric/unlisted master cells are flagged for manual
+  review instead of being computed. Scheme isolation: a CGHS document never
+  contains Railway data and a Railway document never contains CGHS data —
+  not even as wording.
 """
 from __future__ import annotations
 
@@ -37,12 +37,29 @@ from fpdf.enums import TextEmphasis, XPos, YPos
 
 from .duplicates import analyze as dup_analyze, decompose_composites
 from .money import money_str, parse_money, quantize_paise, to_paise
-from .rates import WARD_MULTIPLIERS, match_extraction
+from .qty import parse_payable_qty, QuantityValidationError
+from .rates import (WARD_LABELS, WARD_RATE_COLUMNS, classify_item,
+                    match_extraction)
 
 __all__ = [
     "BANNERS", "prepare_analyses", "validate_finalize",
-    "build_claim_pdf", "document_meta",
+    "build_claim_pdf", "document_meta", "invalid_qty_procedure_rows",
 ]
+
+
+def invalid_qty_procedure_rows(ext: Optional[dict]) -> set:
+    """Indexes ``(dept_index, item_index)`` of procedure rows with a
+    rejected quantity. Such rows are excluded from totals and PDFs."""
+    bad = set()
+    for di, dept in enumerate((ext or {}).get("departments") or []):
+        for ii, item in enumerate(dept.get("items") or []):
+            if classify_item(item)["category"] != "Procedure":
+                continue
+            try:
+                parse_payable_qty(item.get("qty"))
+            except QuantityValidationError:
+                bad.add((di, ii))
+    return bad
 
 def _resolve_font_dir() -> str:
     """DejaVu fonts for the PDF renderer.
@@ -134,9 +151,11 @@ def prepare_analyses(claim: dict, catalogue) -> dict:
     and the finalization gate (computed once per request)."""
     ext = claim.get("extraction")
     scheme = claim.get("scheme") or "cghs"
-    prepared = {"dup": None, "rate": None, "composites": None}
+    prepared = {"dup": None, "rate": None, "composites": None,
+                "invalid_qty_rows": set()}
     if not ext or not isinstance(ext, dict):
         return prepared
+    prepared["invalid_qty_rows"] = invalid_qty_procedure_rows(ext)
     prepared["dup"] = dup_analyze(ext)
     prepared["composites"] = decompose_composites(ext)
     if scheme == "railway":
@@ -203,6 +222,16 @@ def validate_finalize(claim: dict, prepared: dict) -> dict:
             block("missing_bill_identifier",
                   "Required identifier missing: provide the hospital "
                   "bill number, UHID or IP number.")
+
+    # --- payable quantity gate -------------------------------------------
+    if scheme == "cghs":
+        bad_qty = invalid_qty_procedure_rows(ext)
+        if bad_qty:
+            block("invalid_procedure_quantity",
+                  f"{len(bad_qty)} procedure line(s) have a missing, zero, "
+                  "negative or non-numeric quantity — an explicitly entered "
+                  "quantity greater than zero is required; rejected lines "
+                  "are excluded from totals and the generated document.")
 
     # --- duplicate review -------------------------------------------------
     dup = prepared.get("dup") or {}
@@ -278,10 +307,15 @@ def validate_finalize(claim: dict, prepared: dict) -> dict:
                 "message": "No Railway portal information was supplied "
                            "\u2014 section omitted, nothing invented."})
     notices.append({
-        "code": "production_rates_disabled",
-        "message": "Semi-Private base-rate column is unconfirmed \u2014 "
-                   "no production rate calculation appears in this "
-                   "document."})
+        "code": "master_rates_active" if scheme == "cghs"
+                else "production_rates_disabled",
+        "message": ("CGHS rates come directly from the three ward master "
+                    "workbooks (2,594 codes, no multipliers); non-numeric "
+                    "or unlisted master cells require manual review."
+                    if scheme == "cghs" else
+                    "Railway base-rate structure is unconfirmed \u2014 no "
+                    "production rate calculation appears in this "
+                    "document.")})
 
     # --- non-blocking warnings (original differences preserved) -----------
     for w in (ext.get("warnings") or []):
@@ -592,7 +626,9 @@ def _reconciliation_section(pdf: _Doc, claim: dict, ext: dict,
         pdf.note("No extraction attached \u2014 reconciliation unavailable.")
         return
 
-    # per-department computed totals, sections kept apart
+    # per-department computed totals, sections kept apart; procedure lines
+    # with a rejected quantity never enter any computed total
+    bad_qty = prepared.get("invalid_qty_rows") or set()
     rows = []
     dept_order = []
     for d in departments:
@@ -606,10 +642,14 @@ def _reconciliation_section(pdf: _Doc, claim: dict, ext: dict,
         paise_p = paise_pt = 0
         items_n = 0
         printed = []
-        for d in entries:
+        for di, d in enumerate(departments):
+            if (d.get("name") or "(unnamed)") != name:
+                continue
             if d.get("printed_dept_total"):
                 printed.append(str(d["printed_dept_total"]))
-            for it in d.get("items") or []:
+            for ii, it in enumerate(d.get("items") or []):
+                if (di, ii) in bad_qty:
+                    continue
                 items_n += 1
                 amt = it.get("amount")
                 if amt in (None, ""):
@@ -632,6 +672,11 @@ def _reconciliation_section(pdf: _Doc, claim: dict, ext: dict,
              "groups of the same bill \u2014 they are listed separately "
              "here and never added into each other, so no service is "
              "counted twice.")
+    if bad_qty:
+        pdf.note(f"{len(bad_qty)} procedure line(s) with a rejected quantity "
+                 "(zero, negative, blank or non-numeric) are excluded from "
+                 "computed totals and this document; an explicitly entered "
+                 "quantity greater than zero is required.")
 
     totals = ext.get("totals") or {}
     pdf.sub("4a. Printed vs computed (original differences preserved)")
@@ -841,31 +886,41 @@ def _duplicates_section(pdf: _Doc, claim: dict, prepared: dict):
 
 def _rates_section(pdf: _Doc, claim: dict, prepared: dict):
     scheme = claim.get("scheme") or "cghs"
-    pdf.section("7. Rates & ward rules (procedure-only, "
-                "production calculation disabled)")
-    ward = claim.get("ward_category") or "semi"
-    ward_rows = [
-        ["General", str(WARD_MULTIPLIERS["general"]),
-         "label only \u2014 no calculation"],
-        ["Semi-Private", str(WARD_MULTIPLIERS["semi"]),
-         "label only \u2014 no calculation"],
-        ["Private", str(WARD_MULTIPLIERS["private"]),
-         "label only \u2014 no calculation"],
-    ]
-    pdf.data_table(["Ward category", "Multiplier", "Applied in this "
-                    "document"],
-                   ward_rows, [50, 40, 92],
-                   ("LEFT", "CENTER", "LEFT"))
-    pdf.note(f"Selected ward category for this claim: {ward}. "
-             "Multipliers apply to identified procedures only \u2014 never "
-             "to medicines, injections, pharmacy, consumables, "
-             "investigations, consultations or room rent. Production "
-             "rate calculation: DISABLED (base-rate column "
-             "unconfirmed) \u2014 no computed rate appears anywhere in "
-             "this document. No New Empanelment, Fresh Empanelment or "
-             "\u00b15% rule is applied.")
-
     rate = prepared.get("rate") or {}
+    if scheme == "cghs":
+        pdf.section("7. Rates & ward rules (direct CGHS ward master rates)")
+        ward = claim.get("ward_category") or "semi"
+        ward_rows = [
+            [WARD_LABELS["general"], WARD_RATE_COLUMNS["general"],
+             "Cghs_Rate GENERAL WARD.xlsx"],
+            [WARD_LABELS["semi"], WARD_RATE_COLUMNS["semi"],
+             "CGHS SEMI PRIVATE WARD.xlsx"],
+            [WARD_LABELS["private"], WARD_RATE_COLUMNS["private"],
+             "CGHS PRIVATE WARD.xlsx"],
+        ]
+        pdf.data_table(["Ward category", "Direct master rate column",
+                        "Authoritative workbook"],
+                       ward_rows, [38, 54, 90],
+                       ("LEFT", "LEFT", "LEFT"))
+        pdf.note(f"Selected ward category for this claim: {ward} "
+                 f"(column {WARD_RATE_COLUMNS.get(ward, '—')}). "
+                 "CGHS rates are read DIRECTLY from the three ward master "
+                 "workbooks (2,594 unique codes, header row 2) \u2014 no "
+                 "base-rate column and NO ward multipliers. Master rates "
+                 "apply to identified procedures with an approved mapping "
+                 "only \u2014 never to medicines, injections, pharmacy, "
+                 "consumables, investigations, consultations or room rent. "
+                 "Raw rate strings are preserved verbatim; Unlisted, GST "
+                 "and malformed cells require manual review and are never "
+                 "computed automatically. No New Empanelment, Fresh "
+                 "Empanelment or \u00b15% rule is applied.")
+    else:
+        pdf.section("7. Rates & ward rules (production calculation disabled)")
+        pdf.note("Railway rates come only from the user-imported Railway "
+                 "catalogue. The Railway base-rate structure is unconfirmed "
+                 "\u2014 no multiplier or computed rate is applied. "
+                 "Production rate calculation: DISABLED.")
+
     if rate.get("status") == "pending_catalogue":
         pdf.sub("Railway rate catalogue status")
         pdf.note(rate.get("note") or
@@ -897,6 +952,55 @@ def _rates_section(pdf: _Doc, claim: dict, prepared: dict):
             font_size=6.4)
     else:
         pdf.note("No approved rate mappings on this claim.")
+
+    if scheme == "cghs" and (rate.get("items") or []):
+        pdf.sub("SELECTED WARD CALCULATION (exact selected-ward master rate "
+                "\u00d7 explicitly confirmed quantity)")
+        calc_rows = []
+        rejected_qty = 0
+        for it in rate["items"]:
+            calc = it.get("calculation") or {}
+            mp = it.get("mapping") or {}
+            if mp.get("status") != "approved":
+                continue
+            if calc.get("status") == "quantity_invalid":
+                # A rejected quantity is never printed in the calculation
+                # table or allowed into any total.
+                rejected_qty += 1
+                continue
+            hosp = (it.get("hospital") or {}).get("item_name") or \
+                (it.get("hospital") or {}).get("description_raw") or ""
+            qty = (it.get("hospital") or {}).get("qty")
+            qty_txt = "—" if qty in (None, "") else str(qty)
+            w_rate = calc.get("ward_rate")
+            amount = calc.get("calculated_amount")
+            if calc.get("status") == "calculated" and w_rate is not None:
+                rate_txt, amt_txt = f"\u20b9{w_rate}", f"\u20b9{amount}"
+                status_txt = f"Calculated ({calc.get('ward_rate_column') or '—'})"
+            else:
+                rate_txt = "MANUAL REVIEW REQUIRED"
+                amt_txt = "NO AMOUNT COMPUTED"
+                status_txt = str(calc.get("master_rate_status") or
+                                 calc.get("status") or "review")
+            calc_rows.append([
+                hosp, mp.get("catalogue_code") or "", qty_txt,
+                rate_txt, amt_txt, status_txt,
+            ])
+        if calc_rows:
+            pdf.data_table(
+                ["Hospital item", "Approved code", "Qty",
+                 "Selected ward rate", "Calculated amount", "Calculation status"],
+                calc_rows, [40, 22, 12, 36, 36, 36],
+                ("LEFT", "LEFT", "CENTER", "LEFT", "LEFT", "LEFT"),
+                font_size=6.4)
+        else:
+            pdf.note("No approved mappings with a calculation to display.")
+        if rejected_qty:
+            pdf.note(f"{rejected_qty} approved procedure line(s) were "
+                     "rejected for an invalid quantity (zero, negative, "
+                     "blank or non-numeric) and excluded from all totals "
+                     "and amounts; an explicitly entered quantity greater "
+                     "than zero is required.")
 
     pdf.sub("CANDIDATE RATES \u2014 NOT APPROVED (shown for review only; "
             "never presented as approved)")
@@ -951,14 +1055,18 @@ def _annexures(pdf: _Doc, claim: dict, ext: dict, prepared: dict):
         pdf.note("No extraction attached \u2014 no annexures to render.")
         return
 
-    # group by department name, first-seen order, rows kept in order
+    # group by department name, first-seen order, rows kept in order;
+    # procedure rows with a rejected quantity never enter the PDF
+    bad_qty = prepared.get("invalid_qty_rows") or set()
     order, groups = [], {}
     for idx, d in enumerate(departments):
         name = d.get("name") or "(unnamed department)"
         if name not in groups:
             groups[name] = []
             order.append(name)
-        for item in d.get("items") or []:
+        for ii, item in enumerate(d.get("items") or []):
+            if (idx, ii) in bad_qty:
+                continue
             row = dict(item)
             row["_entry_index"] = idx
             groups[name].append(row)

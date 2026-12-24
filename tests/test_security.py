@@ -22,6 +22,7 @@ from app.crypto import ClaimCipherError, set_key
 from app.models import new_claim
 from app.server import create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST_KEY = bytes(range(32))          # explicit injected test key (32 bytes)
@@ -223,7 +224,7 @@ def test_extract_endpoint_uses_memory_only(monkeypatch):
 
     pdf = _synthetic_pdf()
     before = set(Path(tempfile.gettempdir()).glob("*.pdf"))
-    srv = create_server(port=0)
+    srv = make_test_server(port=0)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     try:
@@ -232,7 +233,7 @@ def test_extract_endpoint_uses_memory_only(monkeypatch):
             base + "/api/extract",
             data=json.dumps({"filename": "synthetic.pdf", "scheme": "cghs",
                              "data": b64mod.b64encode(pdf).decode()}).encode(),
-            headers={"Content-Type": "application/json"})
+            headers={"Content-Type": "application/json", **auth_headers(base)})
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read().decode())
         assert resp.status == 200

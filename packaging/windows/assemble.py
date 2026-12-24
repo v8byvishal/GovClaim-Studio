@@ -86,6 +86,10 @@ def main() -> int:
         print(f"ERROR: {EXE_DIR / 'GovClaimStudio.exe'} not found - "
               "run PyInstaller first.", file=sys.stderr)
         return 1
+    if not (EXE_DIR / "GovClaim Studio.exe").is_file():
+        print(f"ERROR: {EXE_DIR / 'GovClaim Studio.exe'} not found - "
+              "run PyInstaller first.", file=sys.stderr)
+        return 1
     if not (WINDOWING / "START_GOVCLAIM_STUDIO.bat").is_file():
         print("ERROR: START_GOVCLAIM_STUDIO.bat missing.", file=sys.stderr)
         return 1
@@ -93,6 +97,9 @@ def main() -> int:
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
+    # One-click GUI launcher at the root of the portable package.
+    shutil.copy2(EXE_DIR / "GovClaim Studio.exe",
+                 STAGE / "GovClaim Studio.exe")
     for name in ("START_GOVCLAIM_STUDIO.bat", "STOP_GOVCLAIM_STUDIO.bat",
                  "README_WINDOWS_ENGLISH.md"):
         shutil.copy2(WINDOWING / name, STAGE / name)

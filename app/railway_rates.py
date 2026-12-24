@@ -9,7 +9,7 @@ Hard rules:
 * Column MAPPING, not column invention: the CSV must provide ``code``
   and ``description`` (auto-detected or explicitly mapped); every other
   column is preserved VERBATIM with its original header and original
-  cell text as a rate column. ``base_rate_column`` is never selected.
+  cell text as a rate column.
 * Duplicate codes (identical rows) are reported and skipped; conflicting
   rows (same code, different content) are reported and NEVER imported —
   no silent pick of either version, no overwrite of existing records.
@@ -300,7 +300,6 @@ def apply_import(preview: dict, catalogue, source: str = "",
                 "summary": preview.get("summary", {}),
                 "rate_columns": preview.get("column_map", {})
                     .get("rate_columns", []),
-                "base_rate_column": None,
             })
         catalogue.save()
     return {"applied": applied, "skipped": skipped}

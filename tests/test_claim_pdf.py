@@ -30,6 +30,7 @@ import pytest
 
 from app.server import AppContext, create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 _dumps = json.dumps
 
@@ -41,7 +42,7 @@ RAILWAY_BANNER = "DRAFT \u2014 RAILWAY FORMAT NOT VERIFIED"
 def client(tmp_path_factory):
     """Real HTTP server with an isolated claims dir (same pattern as the
     other distributable test modules)."""
-    ctx = AppContext()
+    ctx = make_test_context()
     claims_base = pathlib.Path(tmp_path_factory.mktemp("pdf-claims"))
     ctx.store = ClaimStore(base_dir=claims_base)
     srv = create_server(port=0, ctx=ctx)
@@ -72,11 +73,11 @@ def client(tmp_path_factory):
             data = _dumps(json).encode("utf-8") if json is not None else b""
             req = urllib.request.Request(
                 base + path, data=data,
-                headers={"Content-Type": "application/json"}, method="POST")
+                headers={"Content-Type": "application/json", **auth_headers(base)}, method="POST")
             return self._do(req)
 
         def get(self, path):
-            return self._do(urllib.request.Request(base + path, method="GET"))
+            return self._do(urllib.request.Request(base + path, method="GET", headers=auth_headers(base)))
 
     api = _Client()
     api.claims_base = claims_base
@@ -268,7 +269,7 @@ def test_cghs_draft_pdf_generation(client):
     # draft metadata always explains the missing template
     codes = [n["code"] for n in doc["notices"]]
     assert "official_template_not_verified" in codes
-    assert "production_rates_disabled" in codes
+    assert "master_rates_active" in codes
 
 
 # ---------------------------------------------------------------------------
@@ -775,7 +776,7 @@ def test_save_reopen_regenerate_and_finalize(client):
     # (a pasted claim would carry portal_format_not_verified instead)
     assert "portal_paste_absent" in codes or \
         "portal_format_not_verified" in codes
-    assert "production_rates_disabled" in codes
+    assert "master_rates_active" in codes
     fin_texts = page_texts(body)
     for t in fin_texts:
         assert CGHS_BANNER in t

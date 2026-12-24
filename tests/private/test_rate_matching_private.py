@@ -4,7 +4,7 @@ Neutral bill labels BILL_1..BILL_5 only (same order as the other private
 test files). No patient names or identifying details anywhere.
 
 Pinned statistics come from the deterministic classification + matching
-engine (app/rates.py) over the imported 1,998-record catalogue.
+engine (app/rates.py) over the imported 2,594-record master catalogue.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from app.catalogue import CGHSRateCatalogue
 from app.rates import match_extraction
 from app.server import AppContext, create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 # the ``bills`` fixture comes from tests/private/conftest.py (session-scoped)
 
@@ -81,7 +82,7 @@ EXPECTED_FUZZY = {
 
 @pytest.fixture(scope="module")
 def client():
-    ctx = AppContext()
+    ctx = make_test_context()
     ctx.store = ClaimStore(base_dir=pathlib.Path(tempfile_dir()))
     srv = create_server(port=0, ctx=ctx)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -91,7 +92,7 @@ def client():
     def _post(path, obj, timeout=120):
         req = urllib.request.Request(
             base + path, data=json.dumps(obj).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
+            headers={"Content-Type": "application/json", **auth_headers(base)}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status, json.loads(r.read())
@@ -99,7 +100,7 @@ def client():
             return e.code, json.loads(e.read())
 
     def _get(path, timeout=60):
-        with urllib.request.urlopen(base + path, timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request(base + path, headers=auth_headers(base)), timeout=timeout) as r:
             return json.loads(r.read())
 
     _post.get = _get
@@ -145,8 +146,8 @@ def test_per_bill_statistics(analyses):
         # zero automatic approvals / zero production calculations
         assert s["approved_mappings"] == 0
         assert s["ward_calculated"] == 0
-        assert a["production_enabled"] is False
-        assert a["base_rate_column"] is None
+        assert a["production_enabled"] is True
+        assert "base_rate_column" not in a
         totals = [t + g for t, g in zip(totals, got)]
     assert totals == [7398, 565, 9, 556, 565]
 
@@ -172,8 +173,8 @@ def test_fuzzy_candidates_on_real_bills(analyses):
                 assert it["match"]["chosen_code"] is None
                 assert it["calculation"]["status"] == "mapping_required"
                 rates = it["match"]["candidates"][0]["rates"]
-                assert set(rates) == {"rate_non_nabh", "rate_nabh",
-                                      "rate_super_speciality"}
+                assert set(rates) == {"rate_general", "rate_semi_private",
+                                      "rate_private"}
                 assert all(rates.values())
 
 
@@ -188,7 +189,7 @@ def test_unmatched_inventory_visible(analyses):
         for it in unmatched:
             assert it["match"]["candidates"] == []
             assert it["calculation"]["reference_rates"] is None
-            assert it["calculation"]["ward_adjusted_rate"] is None
+            assert it["calculation"]["ward_rate"] is None
             assert any("unmatched" in w for w in it["match"]["warnings"])
         assert not [it for it in a["items"]
                     if it["match"]["status"] == "conflict"]
@@ -244,8 +245,7 @@ def test_real_bill_approval_flow(client, bills):
     assert [h["action"] for h in r["rate_mappings"][0]["history"]] \
         == ["approve"]
 
-    # reopen: history intact + calculation preview is PENDING (column
-    # unconfirmed) with all three reference rates, nothing computed
+    # reopen: history intact + direct ward master calculation preview
     cl = client.get(f"/api/claims/cghs/{cid}")
     assert cl["rate_mappings"][0]["catalogue_code"] == code
     assert cl["rate_mappings"][0]["history"][0]["at"]
@@ -257,15 +257,19 @@ def test_real_bill_approval_flow(client, bills):
     got = next(i for i in a2["items"]
                if i["ref"] == target["ref"])
     calc = got["calculation"]
-    assert calc["status"] == "pending_confirmation"
-    assert calc["ward_multiplier"] == "1.15"
-    assert calc["ward_adjusted_rate"] is None
-    assert calc["base_rate_column"] is None
+    assert calc["status"] in ("calculated", "rate_review_required")
+    assert "ward_multiplier" not in calc
+    assert "base_rate_column" not in calc
     assert set(calc["reference_rates"]) == {
-        "rate_non_nabh", "rate_nabh", "rate_super_speciality"}
-    assert a2["production_enabled"] is False
+        "rate_general", "rate_semi_private", "rate_private"}
+    assert a2["production_enabled"] is True
     assert a2["stats"]["approved_mappings"] == 1
-    assert a2["stats"]["ward_calculated"] == 0
+    assert a2["stats"]["ward_calculated"] == (
+        1 if calc["status"] == "calculated" else 0)
+    if calc["status"] == "calculated":
+        assert calc["calculated_amount"] is not None
+    else:
+        assert calc["calculated_amount"] is None
 
     # originals untouched: hospital amounts + portal paste byte-exact
     item = cl["extraction"]["departments"][target["ref"]["dept_index"]] \

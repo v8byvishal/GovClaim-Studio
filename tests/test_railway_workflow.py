@@ -5,7 +5,7 @@ Phase 0 audit confirmed that NO Railway catalogue, NO Railway bill PDF
 and NO Railway portal sample was ever supplied. Nothing here invents
 production Railway rates, codes or portal formats — the imported records
 are test fixtures used only to prove the importer/matcher plumbing, and
-production calculation stays disabled (base_rate_column is None) even
+production calculation stays disabled (no rate column selected) even
 after import. No patient data. CGHS tests are untouched.
 
 Mandated scenario coverage (Phase 7 brief §9):
@@ -20,7 +20,7 @@ Mandated scenario coverage (Phase 7 brief §9):
   9  matching cannot read CGHS catalogue  -> test_matching_never_reads_cghs_catalogue
  10  CGHS/Railway draft isolation         -> test_cghs_railway_draft_isolation
  11  Decimal money precision              -> test_decimal_money_precision_preserved
- 12  ward multipliers never on non-proc   -> test_ward_multipliers_procedures_only
+ 12  CGHS master rates never in Railway   -> test_cghs_master_rates_never_in_railway
  13  pending catalogue blocks production  -> test_pending_catalogue_blocks_production
  14  save/reopen preserves Railway dec.   -> test_save_reopen_preserves_railway_decisions
 +   import template is harmless, endpoint scheme guards, export.
@@ -39,9 +39,10 @@ import urllib.request
 import pytest
 
 from app.catalogue import RailwayRateCatalogue
-from app.rates import BASE_RATE_COLUMN, WARD_MULTIPLIERS
+from app.rates import WARD_RATE_COLUMNS
 from app.server import AppContext, create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 TEMPLATE = REPO_ROOT / "app" / "static" / "railway_rates_template.csv"
@@ -59,7 +60,7 @@ SYNTH_RAILWAY_CSV = (
 # --- fixtures: real HTTP server + temp encrypted store ----------------------
 def _make_server(tmp_dir: pathlib.Path, catalogue_path: pathlib.Path):
     os.environ["GOVCLAIM_RAILWAY_CATALOGUE_PATH"] = str(catalogue_path)
-    ctx = AppContext()
+    ctx = make_test_context()
     ctx.store = ClaimStore(base_dir=tmp_dir)
     srv = create_server(port=0, ctx=ctx)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -84,7 +85,7 @@ def client(server_ctx):
     def _post(path, obj, timeout=60):
         req = urllib.request.Request(
             base + path, data=json.dumps(obj).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
+            headers={"Content-Type": "application/json", **auth_headers(base)}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status, json.loads(r.read())
@@ -92,7 +93,7 @@ def client(server_ctx):
             return e.code, json.loads(e.read())
 
     def _get(path, timeout=60):
-        with urllib.request.urlopen(base + path, timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request(base + path, headers=auth_headers(base)), timeout=timeout) as r:
             return json.loads(r.read())
 
     _post.get = _get
@@ -123,7 +124,7 @@ def pending_client(pending_server_ctx):
     def _post(path, obj, timeout=60):
         req = urllib.request.Request(
             base + path, data=json.dumps(obj).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
+            headers={"Content-Type": "application/json", **auth_headers(base)}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status, json.loads(r.read())
@@ -131,7 +132,7 @@ def pending_client(pending_server_ctx):
             return e.code, json.loads(e.read())
 
     def _get(path, timeout=60):
-        with urllib.request.urlopen(base + path, timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request(base + path, headers=auth_headers(base)), timeout=timeout) as r:
             return json.loads(r.read())
 
     _post.get = _get
@@ -474,8 +475,8 @@ def test_catalogue_import_preview_and_validation(client):
     assert res["applied"] == 2 and res["skipped"] == 2
     st = res["catalogue"]
     assert st["status"] == "imported"
-    assert st["base_rate_column"] is None          # never assumed
-    assert st["ward_multiplier_applied"] is False
+    assert "base_rate_column" not in st          # never assumed
+    assert "ward_multiplier_applied" not in st
     assert st["columns"] == ["Rate A", "Rate B"]   # original headers kept
     assert st["source_file"] == "SYNTHETIC_valid.csv"
     assert st["history_count"] >= 1
@@ -493,7 +494,7 @@ def test_catalogue_import_preview_and_validation(client):
         "SYNTHETIC_valid.csv"
     assert stored["history"][0]["at"]
     assert stored["scheme"] == "railway"
-    assert stored["base_rate_column"] is None
+    assert "base_rate_column" not in stored
 
 
 # ===========================================================================
@@ -549,7 +550,7 @@ def test_duplicate_and_conflicting_rate_records(client):
     assert '"1,200.00"' in exp["csv"] or "1,200.00" in exp["csv"]
     assert exp["rows"] >= 3
     # export never contains CGHS columns
-    for col in ("rate_non_nabh", "rate_nabh", "rate_super_speciality"):
+    for col in ("rate_general", "rate_semi_private", "rate_private"):
         assert col not in exp["csv"]
 
 
@@ -565,7 +566,7 @@ def test_matching_never_reads_cghs_catalogue(client):
     assert a["scheme"] == "railway"
     cat = a["catalogue"]
     assert cat["scheme"] == "railway"
-    assert cat["count"] < 1998                 # only the imported fixtures
+    assert cat["count"] < 2594                 # only the imported fixtures
     blob = json.dumps(a)
     for cghs_code in ("CC014", "NS064", "GP009", "CN001"):
         assert cghs_code not in blob            # no CGHS record leaked
@@ -596,7 +597,7 @@ def test_matching_never_reads_cghs_catalogue(client):
     # Railway UI never calls it — assert the Railway catalogue endpoint
     # reports railway only:
     st = client.get("/api/catalogue/railway")
-    assert st["scheme"] == "railway" and st["count"] < 1998
+    assert st["scheme"] == "railway" and st["count"] < 2594
 
 
 # ===========================================================================
@@ -666,14 +667,12 @@ def test_decimal_money_precision_preserved(client):
 
 
 # ===========================================================================
-# 12 — ward multipliers: procedures only, never non-procedures
+# 12 — CGHS ward master rates never reach Railway; procedures only
 # ===========================================================================
-def test_ward_multipliers_procedures_only(client):
-    from decimal import Decimal
-    assert WARD_MULTIPLIERS == {"general": Decimal("1.10"),
-                                "semi": Decimal("1.00"),
-                                "private": Decimal("1.15")}
-    assert BASE_RATE_COLUMN is None              # production stays off
+def test_cghs_master_rates_never_in_railway(client):
+    assert set(WARD_RATE_COLUMNS) == {"general", "semi", "private"}
+    import app.rates as rates
+    assert not hasattr(rates, "BASE_RATE_COLUMN")              # Railway production stays off
     ext = _synth(
         ("Non Invasive Procedure", [
             dict(desc="SYNTHETIC RAILWAY PROCEDURE ONE", rate="1200.00",
@@ -689,17 +688,18 @@ def test_ward_multipliers_procedures_only(client):
         assert a["stats"]["items_total"] == 2
         assert a["stats"]["procedures"] == 1
         # the non-procedure row never enters the rate/matching surface —
-        # it can therefore never receive a ward multiplier
+        # it can therefore never receive any CGHS master rate
         names = [it["hospital"]["item_name"] for it in a["items"]]
         assert "SYNTHETIC RAILWAY MEDICINE TAB" not in names
         proc = _analysis_item(a, "SYNTHETIC RAILWAY PROCEDURE ONE")
         assert proc["classification"]["category"] == "Procedure"
         calc = proc["calculation"]
-        # base-rate structure unconfirmed → never a production calculation
-        assert calc["status"] != "calculated"
+        # Railway catalogue has no CGHS ward master rate → never calculated
+        assert calc["status"] == "mapping_required"
+        assert calc["master_rate_raw"] is None
         assert calc["calculated_amount"] is None
-        assert calc["ward_adjusted_rate"] is None
-        assert calc["ward_multiplier"] == str(WARD_MULTIPLIERS[w])
+        assert calc["ward_rate"] is None
+        assert "ward_multiplier" not in calc
     # classification of every row (incl. non-procedures) is ward-independent
     views = [json.dumps(a["classification_stats"], sort_keys=True)
              for a in results.values()]
@@ -717,7 +717,7 @@ def test_pending_catalogue_blocks_production(pending_client):
     # never imported on this server
     st = pending_client.get("/api/catalogue/railway")
     assert st["status"] == "pending_catalogue"
-    assert st["count"] == 0 and st["base_rate_column"] is None
+    assert st["count"] == 0 and "base_rate_column" not in st
 
     ext = _synth(("Non Invasive Procedure", [
         dict(desc="SYNTHETIC RAILWAY PROCEDURE ONE", rate="1200.00",
@@ -759,7 +759,7 @@ def test_pending_catalogue_blocks_production(pending_client):
     assert status == 409
     # and nothing was substituted from the CGHS catalogue
     cg = pending_client.get("/api/catalogue/cghs")
-    assert cg["count"] == 1998
+    assert cg["count"] == 2594
     rw = pending_client.get("/api/catalogue/railway")
     assert rw["count"] == 0 and rw["scheme"] == "railway"
 
@@ -866,7 +866,7 @@ def test_shared_endpoint_scheme_guards(client):
     assert d["rows"] == []
     # health exposes both catalogues separately
     h = client.get("/api/health")
-    assert h["cghs_catalogue"]["count"] == 1998
+    assert h["cghs_catalogue"]["count"] == 2594
     assert h["railway_catalogue"]["scheme"] == "railway"
     assert h["railway_catalogue"]["status"] in ("pending_catalogue",
                                                 "imported")

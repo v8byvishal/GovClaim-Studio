@@ -29,6 +29,7 @@ import pytest
 
 from app.server import AppContext, create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BILL_ORDER = ["35394.pdf", "39538(1).pdf", "43252.pdf", "43514.pdf",
@@ -76,16 +77,16 @@ class _Client:
         data = _dumps(payload).encode("utf-8") if payload is not None else b""
         req = urllib.request.Request(
             self.base + path, data=data,
-            headers={"Content-Type": "application/json"}, method="POST")
+            headers={"Content-Type": "application/json", **auth_headers(base)}, method="POST")
         return self._do(req)
 
     def get(self, path):
-        return self._do(urllib.request.Request(self.base + path, method="GET"))
+        return self._do(urllib.request.Request(self.base + path, method="GET", headers=auth_headers(self.base)))
 
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
-    ctx = AppContext()
+    ctx = make_test_context()
     claims_base = pathlib.Path(tmp_path_factory.mktemp("private-cghs"))
     ctx.store = ClaimStore(base_dir=claims_base)
     srv, thread = _start(ctx)
@@ -94,7 +95,7 @@ def env(tmp_path_factory):
         @staticmethod
         def restart():
             """Application restart: fresh context + server, same store."""
-            ctx2 = AppContext()
+            ctx2 = make_test_context()
             ctx2.store = ClaimStore(base_dir=claims_base)
             srv2, th2 = _start(ctx2)
             return _Restarted(_Client(f"http://127.0.0.1:"
@@ -318,8 +319,9 @@ def test_cghs_end_to_end_workflow(env, bill_path):
                          "scheme": "cghs", "ward": "semi"})
     assert r.status_code == 200, r.get_data(as_text=True)
     rates = r.get_json()
-    assert rates["production_enabled"] is False
-    assert rates["base_rate_column"] is None
+    assert rates["production_enabled"] is True
+    assert "base_rate_column" not in rates
+    assert rates["rate_source"] == "direct_master_ward_rates"
     stats = rates["stats"]
     assert stats["procedures"] > 0
     # every procedure row is visible in the analysis
@@ -337,12 +339,13 @@ def test_cghs_end_to_end_workflow(env, bill_path):
             "unmatched", "candidate", "approved", "pending"), match
         if match.get("status") == "candidate":
             assert not match.get("approved_by_user"), match
-    # no production calculation anywhere
+    # no production calculation without an approved mapping
+    assert stats.get("approved_mappings", 0) == 0
     assert stats.get("ward_calculated", 0) == 0
     for it in rates["items"]:
-        calc = it.get("calc") or {}
-        assert calc.get("status") != "calculated", calc
-        assert calc.get("calculated_amount") in (None, ""), calc
+        calc = it.get("calculation") or {}
+        assert calc.get("status") == "mapping_required", calc
+        assert calc.get("calculated_amount") is None, calc
 
     # --- steps 15-18: draft PDF + verification -------------------------
     r = env.client.get(f"/api/claims/cghs/{cid}/pdf/preview")

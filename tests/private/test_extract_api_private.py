@@ -13,13 +13,14 @@ import urllib.request
 import pytest
 
 from app.server import create_server
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
 
 @pytest.fixture(scope="module")
 def server():
-    srv = create_server(port=0)
+    srv = make_test_server(port=0)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     yield srv
@@ -32,7 +33,7 @@ def _post(url, payload, timeout=120):
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", **auth_headers(url.rsplit("/api/",1)[0])},
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.status, json.loads(resp.read().decode("utf-8"))

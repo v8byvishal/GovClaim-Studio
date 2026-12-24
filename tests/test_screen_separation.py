@@ -8,37 +8,28 @@ from app.models import CGHSClaim, RailwayClaim, new_claim
 HTML = Path(__file__).resolve().parent.parent / "app" / "static" / "index.html"
 
 
-def test_scheme_sections_are_distinct():
+def test_scheme_state_is_isolated_in_phase2_workspace():
     html = HTML.read_text(encoding="utf-8")
-    cghs = re.search(r'<section class="[^"]*" id="page-cghs".*?</section>', html, re.S)
-    railway = re.search(r'<section class="[^"]*" id="page-railway".*?</section>', html, re.S)
-    assert cghs and railway
-    assert 'id="page-cghs"' in cghs.group(0)
-    assert "rwPatientName" not in cghs.group(0)      # rw* ids only on railway
-    assert 'id="patientName"' in cghs.group(0)
-    assert "rwPatientName" in railway.group(0)
-    assert 'id="patientName"' not in railway.group(0).replace("rwPatientName", "")
+    assert "let S={CGHS:blank(),Railway:blank()},s='CGHS'" in html
+    assert "isRail()" in html
+    assert "api('rates/quote',{scheme:'cghs'" in html
+    assert "Railway pending_catalogue — code calculations disabled." in html
+    assert "no CGHS fallback" in html
 
 
 def test_scheme_scoped_controls_exist():
     html = HTML.read_text(encoding="utf-8")
-    for plain, rw in [
-        ("patientName", "rwPatientName"),
-        ("portalPaste", "rwPortalPaste"),
-        ("hospitalPdf", "rwHospitalPdf"),
-        ("rateFile", "rwRateFile"),
-        ("deptRows", "rwDeptRows"),
-        ("generateClaim", "rwGenerateClaim"),
-    ]:
-        assert f'id="{plain}"' in html and f'id="{rw}"' in html, f"missing pair {plain}/{rw}"
+    for marker in ('data-s="CGHS"', 'data-s="Railway"', 'id="w"',
+                   'id="pt"', 'id="parse"', 'id="load"', 'id="sv"', 'id="pdf"'):
+        assert marker in html, f"missing control {marker}"
 
 
 def test_ward_selectors_are_scheme_scoped():
     html = HTML.read_text(encoding="utf-8")
-    assert html.count('data-scheme-ward="cghs"') == 3
-    assert html.count('data-scheme-ward="railway"') == 3
-    assert html.count('data-scheme-dept="cghs"') == 6
-    assert html.count('data-scheme-dept="railway"') == 6
+    assert html.count('value="general"') == 1
+    assert html.count('value="semi"') == 1
+    assert html.count('value="private"') == 1
+    assert "$('#w').disabled=disabled" in html
 
 
 def test_claim_factory_returns_scheme_specific_models():
@@ -55,7 +46,7 @@ def test_railway_store_refuses_cghs_data():
     assert len(store) == 0
     assert store.status["status"] == "pending_catalogue"
 
-    fake_cghs_row = {"scheme": "cghs", "code": "CN001", "rate_nabh_raw": "350"}
+    fake_cghs_row = {"scheme": "cghs", "code": "CN001", "rate_general_raw": "350.00"}
     try:
         store.import_records([fake_cghs_row], source_file="cghs_rates.json")
     except RateCatalogueError as exc:
@@ -81,5 +72,5 @@ def test_cghs_and_railway_stores_are_separate_objects():
     cghs = CGHSRateCatalogue.load()
     railway = RailwayRateCatalogue()
     assert cghs.scheme == "cghs" and railway.scheme == "railway"
-    assert len(cghs) == 1998 and len(railway) == 0
+    assert len(cghs) == 2594 and len(railway) == 0
     assert cghs.status["count"] != railway.status["count"] or len(cghs) != len(railway)

@@ -57,12 +57,16 @@ from tests.railway_fixture import (BILL_NUMBER, PATIENT_NAME,  # noqa: E402
 SANDBOX = Path(tempfile.mkdtemp(prefix="govclaim_p10_e2e_"))
 os.environ["LOCALAPPDATA"] = str(SANDBOX)
 USER_DIR = SANDBOX / "GovClaimStudio"
+E2E_PASSPHRASE = "Synthetic-Release-E2E-Pass-2026"
+os.environ["GOVCLAIM_OWNER_PASSPHRASE"] = E2E_PASSPHRASE
 
 STAGE = REPO / "dist" / "GovClaim-Studio-Windows-Portable"
 EXE_PKG = STAGE / "GovClaimStudio"
 EXE = EXE_PKG / "GovClaimStudio.exe"
+LAUNCHER = STAGE / "GovClaim Studio.exe"
 ZIP = REPO / "dist" / "GovClaim-Studio-Windows-Portable.zip"
 BASE = "http://127.0.0.1:8765"
+LOG_DIR = USER_DIR / "logs"
 
 CGHS_BANNER = "DRAFT \u2014 PORTAL FORMAT NOT VERIFIED"
 RW_BANNER = "DRAFT \u2014 RAILWAY FORMAT NOT VERIFIED"
@@ -103,16 +107,24 @@ def _listening_lines() -> list[str]:
     return [ln for ln in _netstat_8765() if "LISTENING" in ln]
 
 
-def _wait_listening(timeout=90) -> None:
+def _wait_listening(timeout=120) -> None:
+    """Wait until the launcher reports readiness AND /api/health is OK."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         if _listening_lines():
-            time.sleep(1.5)   # let serve_forever() enter its loop
-            return
-        time.sleep(2)
+            try:
+                status, body = _http("GET", "/api/health", timeout=2)
+                if status == 200 and body.get("status") == "ok":
+                    return
+            except Exception:
+                pass
+        time.sleep(0.75)
     raise AssertionError(
-        f"port 8765 not listening within {timeout}s; "
-        f"log tail:\n{_log_tail()}")
+        f"port 8765 not ready within {timeout}s; "
+        f"log tail:\n{_log_tail()}\nlauncher log:\n"
+        f"{(LOG_DIR / 'launcher.log').read_text(encoding='utf-8', errors='replace')[-1500:]}"
+        if (LOG_DIR / "launcher.log").is_file() else
+        f"port 8765 not ready within {timeout}s; log tail:\n{_log_tail()}")
 
 
 def _wait_free(timeout=30) -> None:
@@ -124,6 +136,11 @@ def _wait_free(timeout=30) -> None:
     raise AssertionError("port 8765 still listening after stop")
 
 
+def _read_launcher_source() -> str:
+    return (REPO / "packaging" / "windows" / "launcher.py").read_text(
+        encoding="utf-8", errors="replace")
+
+
 def _log_tail() -> str:
     if _log_path and _log_path.is_file():
         return _log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
@@ -131,14 +148,35 @@ def _log_tail() -> str:
 
 
 def _start() -> subprocess.Popen:
+    """Launch the one-click GUI launcher exactly as the user does."""
     global _proc, _log_path, _log_fh
     _log_path = SANDBOX / f"run_{time.time_ns()}.log"
     _log_fh = open(_log_path, "w", encoding="utf-8", errors="replace")
     _proc = subprocess.Popen(
-        ["cmd.exe", "/c", "START_GOVCLAIM_STUDIO.bat"],
-        cwd=str(STAGE), stdout=_log_fh, stderr=subprocess.STDOUT,
-        stdin=subprocess.DEVNULL)
+        [str(LAUNCHER)], cwd=str(STAGE), stdout=_log_fh,
+        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+        creationflags=0x08000000)  # CREATE_NO_WINDOW
     return _proc
+
+
+def _stop_via_exit_control() -> None:
+    """Use the in-application authenticated Exit control."""
+    data = json.dumps({"passphrase": E2E_PASSPHRASE}).encode("utf-8")
+    req = urllib.request.Request(BASE + "/api/auth/login", data=data, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        csrf = json.loads(resp.read())["csrf_token"]
+        set_cookie = resp.headers.get("Set-Cookie", "").split(";")[0]
+    req = urllib.request.Request(BASE + "/api/app/exit", data=b"{}", method="POST",
+                                 headers={"Content-Type": "application/json",
+                                          "Cookie": set_cookie,
+                                          "X-GCS-CSRF": csrf})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        out = json.loads(resp.read())
+    assert out["status"] == "shutting_down", out
+    _wait_free()
+    if _proc and _proc.poll() is None:
+        _proc.wait(timeout=30)
 
 
 def _stop_via_bat() -> str:
@@ -241,12 +279,13 @@ def test_portable_exe_end_to_end():
     with zipfile.ZipFile(ZIP) as zf:
         names = zf.namelist()
     top = {n.split("/")[0] for n in names}
-    for required in ("GovClaimStudio", "START_GOVCLAIM_STUDIO.bat",
+    for required in ("GovClaim Studio.exe", "GovClaimStudio",
+                     "START_GOVCLAIM_STUDIO.bat",
                      "STOP_GOVCLAIM_STUDIO.bat", "README_WINDOWS_ENGLISH.md",
                      "BUILD_INFO.txt"):
         assert required in top, f"{required} missing from zip: {sorted(top)}"
-    assert any(n.startswith("GovClaimStudio/GovClaimStudio.exe")
-               for n in names)
+    assert "GovClaimStudio/GovClaimStudio.exe" in names
+    assert LAUNCHER.is_file(), f"missing one-click launcher: {LAUNCHER}"
     for n in names:
         low = n.lower()
         assert ".git" not in low and ".venv" not in low and "tests/" not in low
@@ -261,16 +300,32 @@ def test_portable_exe_end_to_end():
         assert "python.exe" not in text.lower(), bat
 
     try:
-        # ---- 1 + 3. start via START bat; console messages ----------------
+        # ---- 1 + 3. one-click launcher: backend ready, browser requested -
         _start()
         _wait_listening()
-        log = _log_tail()
-        assert "GovClaim Studio" in log or "127.0.0.1" in log, log[-800:]
-        assert f"{BASE}/" in log, f"browser URL not shown:\n{log[-800:]}"
-        # honest note: auto-open failure would print this line; absence
-        # means webbrowser.open did not raise (GUI open not observable
-        # on a headless runner)
-        auto_open_failed = "Could not open a browser automatically" in log
+        launcher_log = (LOG_DIR / "launcher.log").read_text(
+            encoding="utf-8", errors="replace")
+        assert "backend ready" in launcher_log, launcher_log[-1200:]
+        assert "default browser open requested" in launcher_log, launcher_log[-1200:]
+        assert "Exit GovClaim Studio" in _read_launcher_source()
+        assert (LOG_DIR / "backend.log").is_file()
+        assert (LOG_DIR / "server.log").is_file()
+        # First launch with no previous user data: DPAPI key created lazily
+        # by the app's crypto module (verified below after saving a claim).
+
+        # duplicate launch must be refused by the single-instance mutex
+        dup = subprocess.Popen([str(LAUNCHER)], cwd=str(STAGE),
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL,
+                               stdin=subprocess.DEVNULL,
+                               creationflags=0x08000000)
+        try:
+            dup.wait(timeout=20)
+            assert dup.returncode == 0
+        finally:
+            if dup.poll() is None:
+                dup.kill()
+        assert len(_listening_lines()) == 1, _netstat_8765()
 
         # ---- 2. localhost-only bind --------------------------------------
         listening = _listening_lines()
@@ -279,18 +334,46 @@ def test_portable_exe_end_to_end():
         for ln in listening:
             assert "0.0.0.0:8765" not in ln, ln
             assert "[::]:8765" not in ln, ln
-        print(f"[check 3] browser auto-open reported failure: "
-              f"{auto_open_failed}")
+        print("[check 3] browser auto-open requested by one-click launcher")
 
-        # ---- 4. both screens in the served HTML --------------------------
+        # ---- 4. both screens + local PDF.js + ward quotes + CN003 x 2 ----
         with urllib.request.urlopen(BASE + "/", timeout=30) as resp:
             assert resp.status == 200
             page = resp.read().decode("utf-8", "replace")
         assert 'id="page-cghs"' in page, "CGHS screen missing"
         assert 'id="page-railway"' in page, "Railway screen missing"
         assert "rwPatientName" in page, "Railway fields missing"
+        assert 'id="exitapp"' in page and "Exit GovClaim Studio" in page
         status, health = _http("GET", "/api/health")
         assert status == 200 and health.get("status") == "ok"
+        assert health["cghs_catalogue"]["count"] == 2594
+        for asset in ("/static/vendor/pdfjs/pdf.min.js",
+                      "/static/vendor/pdfjs/pdf.worker.min.js",
+                      "/static/index.html"):
+            with urllib.request.urlopen(BASE + asset, timeout=30) as resp:
+                assert resp.status == 200 and len(resp.read()) > 100
+        # Owner auth + CSRF for rate quotes and all state-changing routes.
+        data = json.dumps({"passphrase": E2E_PASSPHRASE}).encode("utf-8")
+        req = urllib.request.Request(BASE + "/api/auth/login", data=data, method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            login_body = json.loads(resp.read())
+            csrf = login_body["csrf_token"]
+            cookie = resp.headers.get("Set-Cookie", "").split(";")[0]
+        assert login_body["authenticated"] is True
+        for ward, col in (("general", "rate_general"),
+                          ("semi", "rate_semi_private"),
+                          ("private", "rate_private")):
+            qdata = json.dumps({"scheme": "cghs", "code": "CN003",
+                                "qty": "2", "ward": ward}).encode("utf-8")
+            qreq = urllib.request.Request(BASE + "/api/rates/quote", data=qdata,
+                method="POST", headers={"Content-Type": "application/json",
+                                        "Cookie": cookie, "X-GCS-CSRF": csrf})
+            with urllib.request.urlopen(qreq, timeout=15) as resp:
+                quote = json.loads(resp.read())
+            assert quote["status"] == "calculated", quote
+            assert quote["ward_rate_column"] == col, quote
+            assert quote["ward_rate"] == "700.00" and quote["calculated_amount"] == "1,400.00", quote
 
         # ---- 5. synthetic PDF upload + extraction on the EXE -------------
         status, ext = _http("POST", "/api/extract", {
@@ -333,6 +416,8 @@ def test_portable_exe_end_to_end():
         out = _stop_via_bat()
         assert "stopped" in out.lower() or "not appear" in out.lower(), out
         _wait_free()
+        if _proc and _proc.poll() is None:
+            _proc.wait(timeout=30)
         _start()
         _wait_listening()
         status, claim = _http("GET", f"/api/claims/cghs/{cid_a}")
@@ -343,6 +428,8 @@ def test_portable_exe_end_to_end():
         out = _stop_via_bat()
         assert "stopped" in out.lower() or "not appear" in out.lower(), out
         _wait_free()
+        if _proc and _proc.poll() is None:
+            _proc.wait(timeout=30)
         _start()
         _wait_listening()
         status, claim_b = _http("GET", f"/api/claims/railway/{cid_b}")
@@ -405,14 +492,14 @@ def test_portable_exe_end_to_end():
         assert status == 200, again
         assert again["patient"]["patient_name"] == "SYNTHETIC EXE CGHS"
 
-        # ---- 13. safe shutdown, no data loss at rest ---------------------
-        out = _stop_via_bat()
-        assert "stopped" in out.lower() or "not appear" in out.lower(), out
+        # ---- 13. in-app Exit control + launcher exit, no data loss -------
+        _stop_via_exit_control()
         _wait_free()
-        # process gone
-        tl = subprocess.run(["tasklist", "/FI", "IMAGENAME eq GovClaimStudio.exe"],
-                            capture_output=True, text=True, timeout=30)
-        assert "GovClaimStudio.exe" not in tl.stdout, tl.stdout
+        # both backend and one-click launcher have exited
+        for image in ("GovClaimStudio.exe", "GovClaim Studio.exe"):
+            tl = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {image}"],
+                                capture_output=True, text=True, timeout=30)
+            assert image not in tl.stdout, tl.stdout
         # claims still on disk, still encrypted
         assert cghs_file.is_file() and rw_file.is_file()
         assert "__gcs_enc" in cghs_file.read_text(encoding="utf-8")

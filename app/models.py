@@ -263,31 +263,61 @@ class PortalClaimPaste:
 
 @dataclass
 class RateCatalogueRecord:
-    """One CGHS catalogue row. All three printed rate columns are retained.
-    There is intentionally NO base-rate column and NO ward multiplier here —
-    the base column must be confirmed by the user in a later phase."""
-    scheme: str                     # "cghs" (Railway records do not exist yet)
+    """One CGHS master catalogue row (2,594 unique CGHS codes).
+
+    The three ward master workbooks are the direct rate source: General,
+    Semi-Private and Private. For each ward the original cell string is
+    preserved verbatim (``*_raw``) alongside its classification status
+    (``*_status``) and a plain-numeric Decimal string (``*``, or ``None``
+    when the cell needs manual review — never silently coerced). There is
+    NO base-rate column and NO ward multiplier: the selected ward's master
+    rate is used directly.
+    """
+    scheme: str                     # "cghs" (Railway records are separate)
     sr: int
     code: str
     description: str
-    rate_non_nabh_raw: str
-    rate_nabh_raw: str
-    rate_super_speciality_raw: str
     speciality: str
-    source_file: str
+    tier: str
+    facility: str
+    rate_general_raw: str
+    rate_semi_private_raw: str
+    rate_private_raw: str
+    rate_general_status: str = "numeric"
+    rate_semi_private_status: str = "numeric"
+    rate_private_status: str = "numeric"
+    rate_general: Optional[str] = None
+    rate_semi_private: Optional[str] = None
+    rate_private: Optional[str] = None
+    rate_status: str = "numeric"
+    source_file: str = ""
+    source_row: int = 0
+    source_rows: dict = field(default_factory=dict)
     source_page: Optional[int] = None
 
-    @property
-    def rate_non_nabh(self) -> Decimal:
-        return quantize_paise(Decimal(self.rate_non_nabh_raw))
+    WARD_COLUMNS = {
+        "general": "rate_general",
+        "semi": "rate_semi_private",
+        "semi_private": "rate_semi_private",
+        "private": "rate_private",
+    }
 
-    @property
-    def rate_nabh(self) -> Decimal:
-        return quantize_paise(Decimal(self.rate_nabh_raw))
+    def ward_column(self, ward: str) -> str:
+        try:
+            return self.WARD_COLUMNS[ward]
+        except KeyError:
+            raise ValueError(f"unknown ward: {ward!r}") from None
 
-    @property
-    def rate_super_speciality(self) -> Decimal:
-        return quantize_paise(Decimal(self.rate_super_speciality_raw))
+    def ward_raw(self, ward: str) -> str:
+        return getattr(self, f"{self.ward_column(ward)}_raw")
+
+    def ward_status(self, ward: str) -> str:
+        return getattr(self, f"{self.ward_column(ward)}_status")
+
+    def ward_rate(self, ward: str) -> Optional[Decimal]:
+        """Direct master rate for ``ward``, or None if manual review is needed."""
+        value = getattr(self, self.ward_column(ward))
+        return quantize_paise(Decimal(value)) if value is not None else None
 
     def to_dict(self) -> dict:
         return _jsonable(asdict(self))
@@ -351,7 +381,7 @@ class ClaimDocument:
     created_at: str = field(default_factory=_now_iso)
     updated_at: str = field(default_factory=_now_iso)
     title: str = ""
-    ward_category: str = "semi"     # selection only — no multiplier applied in Phase 1
+    ward_category: str = "semi"     # selects the direct CGHS ward master rate
     patient: PatientAdmissionDetails = field(default_factory=PatientAdmissionDetails)
     bill: HospitalBillInfo = field(default_factory=HospitalBillInfo)
     finance: FinancialSummary = field(default_factory=FinancialSummary)

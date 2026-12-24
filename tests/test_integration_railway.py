@@ -32,6 +32,7 @@ import pytest
 
 from app.server import AppContext, create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 from tests.railway_fixture import (BILL_NUMBER, PATIENT_NAME,
                                    SYNTHETIC_MARKERS,
                                    build_railway_fixture_pdf)
@@ -69,11 +70,11 @@ class _Client:
         data = _dumps(json).encode("utf-8") if json is not None else b""
         req = urllib.request.Request(
             self.base + path, data=data,
-            headers={"Content-Type": "application/json"}, method="POST")
+            headers={"Content-Type": "application/json", **auth_headers(self.base)}, method="POST")
         return self._do(req)
 
     def get(self, path):
-        return self._do(urllib.request.Request(self.base + path, method="GET"))
+        return self._do(urllib.request.Request(self.base + path, method="GET", headers=auth_headers(self.base)))
 
 
 def _start(ctx):
@@ -90,7 +91,7 @@ def env(tmp_path_factory):
     # imports in this module never touch data/catalogue/ in the workspace
     rw_path = tmp_path_factory.mktemp("rw-cat") / "railway_rates.json"
     os.environ["GOVCLAIM_RAILWAY_CATALOGUE_PATH"] = str(rw_path)
-    ctx = AppContext()
+    ctx = make_test_context()
     claims_base = pathlib.Path(tmp_path_factory.mktemp("rw-claims"))
     ctx.store = ClaimStore(base_dir=claims_base)
     srv, thread = _start(ctx)
@@ -100,7 +101,7 @@ def env(tmp_path_factory):
         def restart():
             """Simulate an application restart: new context/server, same
             store directory and same catalogue files on disk."""
-            ctx2 = AppContext()
+            ctx2 = make_test_context()
             ctx2.store = ClaimStore(base_dir=claims_base)
             srv2, th2 = _start(ctx2)
             return _Restarted(_Client(f"http://127.0.0.1:"
@@ -373,8 +374,8 @@ def test_railway_catalogue_import_preview_conflicts_and_commit(env):
     assert r.status_code == 200, r.get_data(as_text=True)
     res = r.get_json()
     assert res["applied"] == 2 and res["skipped"] == 0
-    assert res["catalogue"]["ward_multiplier_applied"] is False
-    assert res["catalogue"].get("base_rate_column") in (None, "null")
+    assert "ward_multiplier_applied" not in res["catalogue"]
+    assert "base_rate_column" not in res["catalogue"]
 
     # re-import identical file -> duplicates reported, never doubled
     r = env.client.post("/api/catalogue/railway/import",
@@ -691,7 +692,7 @@ def test_railway_rate_match_pending_with_zero_cghs_data(env):
     raw = r.get_data(as_text=True)
     # production never enabled; no CGHS catalogue record reachable
     assert data["production_enabled"] is False
-    assert data["base_rate_column"] is None
+    assert "base_rate_column" not in data
     assert "CN0" not in raw                      # no CGHS catalogue codes
     assert data["stats"].get("ward_calculated", 0) == 0
     # every item visibly pending (nothing silently calculated)

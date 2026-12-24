@@ -1,9 +1,10 @@
 @echo off
 rem ============================================================
-rem  GovClaim Studio - STOP (Windows portable, Phase 10)
-rem  Stops ONLY GovClaim Studio. It never touches unrelated
-rem  Python programs or any other process, needs no admin
-rem  rights, and uses no PowerShell.
+rem  GovClaim Studio - STOP (optional shortcut)
+rem  The easiest way to close the app is the "Exit GovClaim Studio"
+rem  button inside the application or the running status window.
+rem  This bat stops ONLY the GovClaim Studio backend (never other
+rem  programs), needs no admin rights, and uses no PowerShell.
 rem ============================================================
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
@@ -13,6 +14,8 @@ set "PIDFILE=%LOCALAPPDATA%\GovClaimStudio\govclaim.pid"
 set "KILLED=0"
 if exist "%PIDFILE%" (
   set /p PID=<"%PIDFILE%"
+  rem Remove PID first so the launcher treats this as an intentional stop.
+  del /q "%PIDFILE%" >nul 2>&1
   if defined PID (
     tasklist /FI "PID eq !PID!" 2>nul | find /i "GovClaimStudio.exe" >nul
     if not errorlevel 1 (

@@ -1,20 +1,18 @@
-"""Phase 5 — CGHS rate matching and procedure-only ward calculation.
+"""CGHS rate matching and procedure-only direct ward master-rate calculation.
 
-Hard rules (Phase 5 brief):
+Hard rules:
 
-* The catalogue's three printed rate columns are preserved verbatim;
-  ``base_rate_column`` stays ``None`` until the user explicitly confirms
-  which column is the Semi-Private procedure base rate. Production
-  calculation is therefore DISABLED: ``calculate_procedure_rate`` returns
-  ``pending_confirmation`` with the three reference rates and no computed
-  value unless an explicit column is passed by an authorised caller
-  (tests / future confirmation wiring — never assumed here).
-* Ward multipliers (General 1.10 / Semi-Private 1.00 / Private 1.15) apply
-  ONLY to an approved mapping on a row classified as a procedure. They are
-  never applied to medicines, injections, any pharmacy category, any
-  consumable category, investigations, consultations, room rent or other
-  services. The ±5% front-matter guideline and Fresh/New Empanelment rules
-  are NOT implemented.
+* The 2,594-record CGHS master catalogue is imported from the three ward
+  XLSX workbooks. Each record carries the verbatim raw rate for General,
+  Semi-Private and Private; plain-numeric cells have a Decimal value and
+  non-numeric cells (Unlisted / GST / malformed) have ``None`` plus a
+  status requiring manual review — never silently coerced.
+* NO multiplier and NO base-rate column exist: the selected ward's master
+  workbook rate is used directly. Rates apply ONLY to an approved mapping
+  on a row classified as a procedure. They are never applied to medicines,
+  injections, any pharmacy category, any consumable category,
+  investigations, consultations, room rent or other services. The ±5%
+  guideline and Fresh/New Empanelment rules are NOT implemented.
 * Classification is deterministic and department-first: a medical keyword
   in an item name never makes an item a procedure. Uncertain rows stay
   ``review`` candidates. Original department and payer group are preserved.
@@ -36,39 +34,31 @@ import re
 from decimal import Decimal
 from typing import Optional
 
-from .catalogue import RATE_COLUMNS
+from .catalogue import RATE_COLUMNS, WARD_TO_COLUMN
 from .duplicates import extract_form
 from .money import money_str, parse_money, quantize_paise, to_paise
+from .qty import QuantityValidationError, parse_payable_qty
 
 __all__ = [
-    "WARD_MULTIPLIERS", "BASE_RATE_COLUMN", "VALID_BASE_COLUMNS",
+    "WARD_LABELS", "WARD_RATE_COLUMNS", "QuantityValidationError",
+    "parse_payable_qty",
     "classify_item", "classify_stats", "match_item", "match_extraction",
     "calculate_procedure_rate", "validate_rate_mappings",
     "FUZZY_THRESHOLD",
-    # Phase 6 — crosswalk workbench
+    # Crosswalk workbench
     "CROSSWALK_COLUMNS", "search_catalogue", "parse_crosswalk_csv",
     "build_import_preview", "apply_import_rows", "export_mappings_csv",
     "crosswalk_coverage",
 ]
 
 # ---------------------------------------------------------------------------
-# Ward configuration — the ONLY multipliers that exist (procedures only)
+# Ward configuration — direct master rate columns, NO multipliers
 # ---------------------------------------------------------------------------
 
-WARD_MULTIPLIERS = {
-    "general": Decimal("1.10"),
-    "semi": Decimal("1.00"),
-    "private": Decimal("1.15"),
-}
 WARD_LABELS = {"general": "General", "semi": "Semi-Private",
                "private": "Private"}
-
-# The Semi-Private procedure base-rate column is NOT confirmed yet.
-# Production calculations stay disabled until this is explicitly set to one
-# of VALID_BASE_COLUMNS by a future, user-confirmed step. Nothing in this
-# codebase sets it silently.
-BASE_RATE_COLUMN: Optional[str] = None
-VALID_BASE_COLUMNS = tuple(RATE_COLUMNS)   # rate_non_nabh / rate_nabh / rate_super_speciality
+WARD_RATE_COLUMNS = {k: WARD_TO_COLUMN[k]
+                     for k in ("general", "semi", "private")}
 
 FUZZY_THRESHOLD = 0.72   # similarity suggestions only — never auto-applied
 
@@ -201,20 +191,31 @@ def _norm(text: str) -> str:
 
 
 def _rates_of(record) -> dict:
-    # Phase 7: Railway records keep the user's original column headers
-    # (dict of {header: original text}); CGHS records keep the three
-    # printed columns. Both are returned verbatim — nothing is renamed
-    # or selected.
-    if isinstance(record, dict):
-        return dict(record.get("rates") or {})
-    rates = getattr(record, "rates", None)
+    """Return original rate strings verbatim, keyed by column.
+
+    Railway records keep the user's own original headers (``rates`` dict).
+    CGHS records expose the three ward master rate columns directly.
+    Nothing is renamed, selected or computed here.
+    """
+    rates = record.get("rates") if isinstance(record, dict) \
+        else getattr(record, "rates", None)
     if isinstance(rates, dict):
         return dict(rates)
-    return {
-        "rate_non_nabh": record.rate_non_nabh_raw,
-        "rate_nabh": record.rate_nabh_raw,
-        "rate_super_speciality": record.rate_super_speciality_raw,
-    }
+    if isinstance(record, dict):
+        return {col: record.get(f"{col}_raw", "") for col in RATE_COLUMNS}
+    return {col: getattr(record, f"{col}_raw", "") for col in RATE_COLUMNS}
+
+
+def _rate_statuses_of(record) -> dict:
+    """CGHS per-ward raw rate statuses (empty for Railway records)."""
+    if isinstance(record, dict):
+        return {col: record.get(f"{col}_status", "numeric")
+                for col in RATE_COLUMNS} \
+            if any(f"{col}_status" in record for col in RATE_COLUMNS) else {}
+    if hasattr(record, "rate_general_status"):
+        return {col: getattr(record, f"{col}_status", "numeric")
+                for col in RATE_COLUMNS}
+    return {}
 
 
 def _cand(record, similarity: Optional[float] = None) -> dict:
@@ -223,6 +224,7 @@ def _cand(record, similarity: Optional[float] = None) -> dict:
         "description": record.description,
         "speciality": record.speciality,
         "rates": _rates_of(record),
+        "rate_statuses": _rate_statuses_of(record),
         "source_file": record.source_file,
         "source_page": record.source_page,
         "sr": record.sr,
@@ -409,7 +411,7 @@ def match_extraction(extraction: dict, catalogue,
     """
     if not isinstance(extraction, dict):
         raise TypeError("extraction must be a dict")
-    if ward not in WARD_MULTIPLIERS:
+    if ward not in WARD_RATE_COLUMNS:
         raise ValueError(f"unknown ward: {ward!r}")
 
     approved = {}
@@ -444,8 +446,11 @@ def match_extraction(extraction: dict, catalogue,
         "approved_mappings": 0,
         "rejected_mappings": 0,
         "ward_calculated": 0,
-        "pending_confirmation": 0,
+        "rate_review_required": 0,
+        "rate_unavailable": 0,
+        "quantity_invalid": 0,
     }
+    quantity_errors = []
 
     departments = extraction.get("departments") or []
     for dept_idx, dept in enumerate(departments):
@@ -492,8 +497,8 @@ def match_extraction(extraction: dict, catalogue,
                                                  "conflict"):
                 stats["mapping_required"] += 1
 
-            # calculation preview (NEVER a production calculation while the
-            # base-rate column is unconfirmed)
+            # direct ward master-rate calculation (procedure + approved
+            # mapping + plain-numeric master rate only)
             rec = None
             if mapping and mapping["status"] == "approved":
                 try:
@@ -509,8 +514,19 @@ def match_extraction(extraction: dict, catalogue,
                 candidates=mrec["candidates"])
             if calc["status"] == "calculated":
                 stats["ward_calculated"] += 1
-            elif calc["status"] == "pending_confirmation":
-                stats["pending_confirmation"] += 1
+            elif calc["status"] in ("rate_review_required",
+                                    "rate_unavailable", "quantity_invalid"):
+                stats[calc["status"]] += 1
+            if calc["status"] == "quantity_invalid":
+                quantity_errors.append({
+                    "dept_index": dept_idx,
+                    "item_index": item_idx,
+                    "sl_no": item.get("sl_no") or "",
+                    "hospital_description": item.get("item_name") or
+                                            item.get("description_raw") or "",
+                    "qty": item.get("qty"),
+                    "message": calc["note"],
+                })
 
             items_out.append({
                 "ref": ref,
@@ -566,61 +582,69 @@ def match_extraction(extraction: dict, catalogue,
 
     coverage = crosswalk_coverage(items_out, stats["procedures"])
 
+    is_cghs = getattr(catalogue, "scheme", "cghs") == "cghs"
     return {
-        "base_rate_column": BASE_RATE_COLUMN,
-        "production_enabled": BASE_RATE_COLUMN is not None,
-        "rate_columns": list(VALID_BASE_COLUMNS),
+        "production_enabled": is_cghs,
+        "rate_source": "direct_master_ward_rates" if is_cghs else None,
+        "rate_columns": list(RATE_COLUMNS),
         "ward": ward,
-        "ward_multiplier": str(WARD_MULTIPLIERS[ward]),
+        "ward_rate_column": WARD_RATE_COLUMNS[ward],
         "ward_label": WARD_LABELS[ward],
         "stats": stats,
+        "quantity_errors": quantity_errors,
         "coverage": coverage,
         "classification_stats": classify_stats(all_classifications),
         "items": items_out,
-        "note": ("Semi-Private procedure base-rate column not confirmed — "
-                 "production calculations disabled; three catalogue rates "
-                 "shown as reference only"),
+        "note": (("Direct CGHS ward master rates from the three Excel "
+                  "workbooks (2,594 codes) — no multipliers; "
+                  "non-numeric/unlisted master cells require manual review "
+                  "and are never computed") if is_cghs else
+                 "User-imported catalogue — production calculation disabled "
+                 "until the base-rate structure is confirmed"),
     }
 
 
 # ---------------------------------------------------------------------------
-# Ward calculation (procedure-only; disabled until column confirmation)
+# Ward calculation (procedure-only; direct ward master rate, NO multipliers)
 # ---------------------------------------------------------------------------
 
 def calculate_procedure_rate(catalogue_record, *, ward: str, category: str,
                              qty=None, billed_amount=None,
                              approved_mapping: bool = False,
-                             base_rate_column: Optional[str] = ...,
                              catalogue_record_for_reference=None,
                              candidates=None) -> dict:
-    """Procedure-only ward calculation.
+    """Calculate a procedure amount from its ward's direct CGHS master rate.
 
-    * ``category != "Procedure"`` → ``not_applicable`` (multiplier refused).
+    * ``category != "Procedure"`` → ``not_applicable`` (no rate assigned).
     * no approved mapping → ``mapping_required`` (no rate assigned).
-    * ``base_rate_column`` omitted → module ``BASE_RATE_COLUMN`` (None in
-      production) → ``pending_confirmation`` with the three reference rates
-      and NO computed value. Nothing in this codebase confirms the column.
+    * approved code absent from the catalogue → ``rate_unavailable``.
+    * ward's raw master cell is non-numeric (Unlisted / GST / malformed) →
+      ``rate_review_required`` with the verbatim raw string preserved and
+      NO computed value. Nothing is coerced or guessed.
+    * plain-numeric ward master rate with an explicitly entered ``qty > 0``
+      → ``calculated`` with the exact master rate (no multiplier), exact
+      ``rate × qty`` amount and billed difference.
+    * missing, zero, negative or non-numeric ``qty`` → ``quantity_invalid``
+      with NO computed amount; no default, no half-day or other adjustment.
     """
-    if base_rate_column is ...:
-        base_rate_column = BASE_RATE_COLUMN
+    if ward not in WARD_RATE_COLUMNS:
+        raise ValueError(f"unknown ward: {ward!r}")
+    col = WARD_RATE_COLUMNS[ward]
     ref_rec = catalogue_record or catalogue_record_for_reference
     ref_rates = _rates_of(ref_rec) if ref_rec is not None else None
     if ref_rates is None and candidates:
         ref_rates = candidates[0].get("rates")
-        cand_note = ("reference rates from first CANDIDATE — not approved"
-                     if candidates else "")
-    else:
-        cand_note = ""
 
     out = {
-        "status": "pending_confirmation",
+        "status": "rate_review_required",
         "ward": ward,
-        "ward_label": WARD_LABELS.get(ward, ward),
-        "ward_multiplier": str(WARD_MULTIPLIERS.get(ward, "")),
-        "base_rate_column": None,
-        "base_rate": None,
+        "ward_label": WARD_LABELS[ward],
+        "ward_rate_column": col,
+        "master_rate_raw": None,
+        "master_rate_status": None,
+        "master_rate": None,
+        "ward_rate": None,
         "reference_rates": ref_rates,
-        "ward_adjusted_rate": None,
         "calculated_amount": None,
         "billed_amount": (money_str(parse_money(str(billed_amount)))
                           if billed_amount not in (None, "") else None),
@@ -632,8 +656,7 @@ def calculate_procedure_rate(catalogue_record, *, ward: str, category: str,
     if category != "Procedure":
         out["status"] = "not_applicable"
         out["reference_rates"] = None
-        out["ward_multiplier"] = None
-        out["note"] = ("ward multipliers apply only to identified "
+        out["note"] = ("CGHS ward master rates apply only to identified "
                        "procedures — never to this row's category")
         return out
     if not approved_mapping:
@@ -642,33 +665,46 @@ def calculate_procedure_rate(catalogue_record, *, ward: str, category: str,
         out["note"] = ("no approved catalogue mapping — no CGHS rate is "
                        "assigned to this item")
         return out
-    if base_rate_column is None:
-        out["status"] = "pending_confirmation"
-        out["note"] = ("Semi-Private base-rate column not confirmed — "
-                       "final calculated rate pending; the three catalogue "
-                       "rates are reference values only" + (
-                           f"; {cand_note}" if cand_note else ""))
+    if ref_rec is None or not hasattr(ref_rec, "ward_rate"):
+        out["status"] = "rate_unavailable"
+        out["reference_rates"] = None
+        out["note"] = ("approved CGHS code is not present in the 2,594-record "
+                       "master catalogue — no rate assigned")
         return out
-    if base_rate_column not in VALID_BASE_COLUMNS:
-        raise ValueError(f"invalid base rate column: {base_rate_column!r}")
 
-    # explicit confirmed column (only via authorised call — never defaulted)
-    base = parse_money(str(getattr(ref_rec, f"{base_rate_column}_raw")))
-    mult = WARD_MULTIPLIERS[ward]
-    ward_rate = quantize_paise(base * mult)
-    out["base_rate_column"] = base_rate_column
-    out["base_rate"] = money_str(base)
-    out["ward_adjusted_rate"] = money_str(ward_rate)
-    if qty not in (None, ""):
-        amount = quantize_paise(ward_rate * Decimal(str(qty)))
-        out["calculated_amount"] = money_str(amount)
-        if billed_amount not in (None, ""):
-            billed = parse_money(str(billed_amount))
-            out["difference"] = money_str(
-                Decimal(to_paise(billed)) / Decimal(100) - amount)
+    raw = ref_rec.ward_raw(ward)
+    status = ref_rec.ward_status(ward)
+    rate = ref_rec.ward_rate(ward)
+    out["master_rate_raw"] = raw
+    out["master_rate_status"] = status
+    out["reference_rates"] = _rates_of(ref_rec)
+    if rate is None:
+        out["status"] = "rate_review_required"
+        out["note"] = (f"{WARD_LABELS[ward]} master cell is {status} "
+                       f"({raw!r}) — manual review required; no amount "
+                       "computed and no silent coercion")
+        return out
+
+    out["master_rate"] = money_str(rate)
+    out["ward_rate"] = money_str(rate)
+    try:
+        valid_quantity = parse_payable_qty(qty)
+    except QuantityValidationError as exc:
+        out["status"] = "quantity_invalid"
+        out["calculated_amount"] = None
+        out["difference"] = None
+        out["note"] = str(exc)
+        return out
+
+    amount = quantize_paise(rate * valid_quantity)
+    out["calculated_amount"] = money_str(amount)
+    if billed_amount not in (None, ""):
+        billed = parse_money(str(billed_amount))
+        out["difference"] = money_str(
+            Decimal(to_paise(billed)) / Decimal(100) - amount)
     out["status"] = "calculated"
-    out["note"] = ("explicitly confirmed base column + approved mapping + "
-                   "procedure category")
+    out["note"] = (f"direct {WARD_LABELS[ward]} CGHS master workbook rate "
+                   f"({col}) × explicitly confirmed quantity")
     return out
 
 
@@ -933,7 +969,7 @@ def build_import_preview(rows: list, extraction: dict, catalogue,
       * hospital item resolved by normalized description, disambiguated
         by hospital_code / department; unresolved or ambiguous rows are
         reported, never guessed;
-      * catalogue codes validated against the real 1,998-record store;
+      * catalogue codes validated against the real 2,594-record master store;
       * duplicate rows (same item, same code) are skipped;
       * conflicting rows (same item, different codes; existing approved
         or rejected mapping) are flagged — an approved crosswalk is
@@ -1017,7 +1053,7 @@ def build_import_preview(rows: list, extraction: dict, catalogue,
             except KeyError:
                 status, action = "invalid", "will_skip"
                 issues.append(f"invalid CGHS code '{code}' — not in the "
-                              "1,998-record catalogue")
+                              "2,594-record master catalogue")
 
         # --- duplicates / conflicts -------------------------------------
         if resolved is not None and record is not None:
@@ -1105,8 +1141,10 @@ def build_import_preview(rows: list, extraction: dict, catalogue,
                            "description": record.description,
                            "speciality": record.speciality,
                            "rates": _rates_of(record),
+                           "rate_statuses": _rate_statuses_of(record),
                            "source_file": record.source_file,
-                           "source_page": record.source_page}
+                           "source_page": record.source_page,
+                           "source_row": getattr(record, "source_row", None)}
                           if record else None),
             "status": status,
             "action": action,
@@ -1216,7 +1254,7 @@ def export_mappings_csv(mappings: list, status_filter: str = "approved"
         "mapping_id", "hospital_description", "hospital_code",
         "department", "payer_group", "bill_reference",
         "catalogue_code", "catalogue_description",
-        "rate_non_nabh", "rate_nabh", "rate_super_speciality",
+        "rate_general", "rate_semi_private", "rate_private",
         "speciality", "method", "status", "version", "reason",
         "decided_at", "history_events",
     ])
@@ -1237,9 +1275,9 @@ def export_mappings_csv(mappings: list, status_filter: str = "approved"
             m.get("bill_reference", ""),
             m.get("catalogue_code") or "",
             m.get("catalogue_description") or "",
-            rates.get("rate_non_nabh", ""),
-            rates.get("rate_nabh", ""),
-            rates.get("rate_super_speciality", ""),
+            rates.get("rate_general", ""),
+            rates.get("rate_semi_private", ""),
+            rates.get("rate_private", ""),
             m.get("catalogue_speciality", ""),
             m.get("method", ""),
             m.get("status", ""),

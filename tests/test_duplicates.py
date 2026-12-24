@@ -27,6 +27,7 @@ import pytest
 
 from app.server import AppContext, create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 _dumps = json.dumps
 
@@ -35,7 +36,7 @@ _dumps = json.dumps
 def client(tmp_path_factory):
     """Real HTTP server with an isolated claims dir (same pattern as the
     other distributable test modules)."""
-    ctx = AppContext()
+    ctx = make_test_context()
     claims_base = pathlib.Path(tmp_path_factory.mktemp("dup-claims"))
     ctx.store = ClaimStore(base_dir=claims_base)
     srv = create_server(port=0, ctx=ctx)
@@ -66,11 +67,11 @@ def client(tmp_path_factory):
             data = _dumps(json).encode("utf-8") if json is not None else b""
             req = urllib.request.Request(
                 base + path, data=data,
-                headers={"Content-Type": "application/json"}, method="POST")
+                headers={"Content-Type": "application/json", **auth_headers(base)}, method="POST")
             return self._do(req)
 
         def get(self, path):
-            return self._do(urllib.request.Request(base + path, method="GET"))
+            return self._do(urllib.request.Request(base + path, method="GET", headers=auth_headers(base)))
 
     api = _Client()
     api.claims_base = claims_base

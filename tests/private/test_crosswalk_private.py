@@ -19,6 +19,7 @@ from app.catalogue import CGHSRateCatalogue, RailwayRateCatalogue
 from app.rates import match_extraction
 from app.server import AppContext, create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 # bills fixture comes from tests/private/conftest.py (session-scoped)
 
@@ -47,7 +48,7 @@ def _label_map(bills: dict) -> dict:
 
 @pytest.fixture(scope="module")
 def client():
-    ctx = AppContext()
+    ctx = make_test_context()
     ctx.store = ClaimStore(
         base_dir=pathlib.Path(tempfile_dir()))
     srv = create_server(port=0, ctx=ctx)
@@ -58,7 +59,7 @@ def client():
     def _post(path, obj, timeout=120):
         req = urllib.request.Request(
             base + path, data=json.dumps(obj).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
+            headers={"Content-Type": "application/json", **auth_headers(base)}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status, json.loads(r.read())
@@ -66,7 +67,7 @@ def client():
             return e.code, json.loads(e.read())
 
     def _get(path, timeout=60):
-        with urllib.request.urlopen(base + path, timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request(base + path, headers=auth_headers(base)), timeout=timeout) as r:
             return json.loads(r.read())
 
     _post.get = _get
@@ -124,9 +125,9 @@ def test_real_lookup_and_manual_workflow(client, bills, catalogue):
     # 1) exact catalogue lookup for a real candidate
     status, s = client("/api/crosswalk/search", {"query": "CC014"})
     assert status == 200 and s["records"][0]["code"] == "CC014"
-    assert s["records"][0]["rates"] == {"rate_non_nabh": "689",
-                                        "rate_nabh": "810",
-                                        "rate_super_speciality": "810"}
+    assert s["records"][0]["rates"] == {"rate_general": "810.00",
+                                        "rate_semi_private": "810.00",
+                                        "rate_private": "810.00"}
     status, s2 = client("/api/crosswalk/search",
                         {"query": "Ryles Tube Insertion"})
     assert s2["records"][0]["code"] == "CC014"
@@ -156,7 +157,7 @@ def test_real_lookup_and_manual_workflow(client, bills, catalogue):
     assert e["status"] == "approved" and e["method"] == "crosswalk_manual"
     assert e["version"] == 1
     assert e["bill_reference"]["source_file"]
-    assert e["catalogue_rates"]["rate_super_speciality"] == "810"
+    assert e["catalogue_rates"]["rate_private"] == "810.00"
 
     # 4) revise to a different catalogue entry — versioned history
     status, r2 = client(f"/api/claims/cghs/{cid}/rates", {
@@ -176,7 +177,7 @@ def test_real_lookup_and_manual_workflow(client, bills, catalogue):
     line = exp["csv"].splitlines()[1]
     assert "NS064" in line and "RYLES TUBE INSERATION CHARGE" in line
     # the export carries the three rates of the CHOSEN entry only
-    assert "2295,2700,2700" in line
+    assert "2700.00,2700.00,2700.00" in line
 
     # 6) originals untouched + production still disabled
     orig = ext["departments"][target["ref"]["dept_index"]] \
@@ -189,12 +190,13 @@ def test_real_lookup_and_manual_workflow(client, bills, catalogue):
     status, a2 = client("/api/rates/match",
                         {"extraction": ext, "ward": "general",
                          "rate_mappings": cl["rate_mappings"]})
-    assert a2["production_enabled"] is False
+    assert a2["production_enabled"] is True
     calc = next(i for i in a2["items"] if i["ref"] == target["ref"]) \
         ["calculation"]
-    assert calc["status"] == "pending_confirmation"
-    assert calc["ward_adjusted_rate"] is None
-    assert calc["reference_rates"]["rate_nabh"] == "2700"
+    assert calc["status"] == "calculated"
+    assert "ward_multiplier" not in calc
+    assert calc["ward_rate"] == "2,700.00"
+    assert calc["reference_rates"]["rate_general"] == "2700.00"
 
 
 def test_real_csv_import_stays_pending_until_approved(client, bills):
@@ -300,4 +302,4 @@ def test_encrypted_storage_and_isolation_real(client, bills, catalogue):
     status3, m = client("/api/rates/match", {"scheme": "railway",
                                              "extraction": ext})
     assert m["items"] == [] and m["status"] == "pending_catalogue"
-    assert len(catalogue) == 1998
+    assert len(catalogue) == 2594

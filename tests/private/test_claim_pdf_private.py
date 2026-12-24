@@ -92,7 +92,7 @@ def test_real_bill_draft_pdf(label, bills, catalogue):
     assert "pending_rate_review" in codes, codes
     notice_codes = [n["code"] for n in validation["notices"]]
     assert "official_template_not_verified" in notice_codes
-    assert "production_rates_disabled" in notice_codes
+    assert "master_rates_active" in notice_codes
     assert "portal_paste_absent" in notice_codes
 
     # --- generation ----------------------------------------------------

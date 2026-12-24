@@ -1,8 +1,8 @@
 """Phase 6 — CGHS hospital-to-catalogue procedure crosswalk.
 
 Synthetic cases only where actual bills do not provide a scenario —
-clearly labelled. No patient data. The 1,998-record catalogue is public
-CGHS reference data.
+clearly labelled. No patient data. The 2,594-record master catalogue is from three ward workbooks.
+CGHS master workbook reference data.
 
 Mandated scenario coverage (Phase 6 brief §9):
   1  exact hospital-to-CGHS lookup   -> test_exact_crosswalk_lookup
@@ -18,7 +18,7 @@ Mandated scenario coverage (Phase 6 brief §9):
  11  encrypted crosswalk storage     -> test_encrypted_crosswalk_storage
  12  original hospital amounts kept  -> test_original_amounts_unchanged
  13  CGHS/Railway isolation          -> test_cghs_railway_isolation
- 14  base-rate column unconfirmed    -> test_production_disabled_after_approval
+ 14  direct ward master rates        -> test_direct_master_rates_after_approval
 +   search/CSV/export unit coverage, template parses, no auto-approval.
 """
 from __future__ import annotations
@@ -31,13 +31,14 @@ import urllib.request
 
 import pytest
 
-from app.catalogue import CGHSRateCatalogue, RailwayRateCatalogue
-from app.rates import (BASE_RATE_COLUMN, WARD_MULTIPLIERS,
+from app.catalogue import CGHSRateCatalogue, RATE_COLUMNS, WARD_TO_COLUMN, RailwayRateCatalogue
+from app.rates import (WARD_RATE_COLUMNS,
                        apply_import_rows, build_import_preview,
                        export_mappings_csv, parse_crosswalk_csv,
                        search_catalogue)
 from app.server import AppContext, create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 TEMPLATE = REPO_ROOT / "app" / "static" / "crosswalk_template.csv"
@@ -47,7 +48,7 @@ TEMPLATE = REPO_ROOT / "app" / "static" / "crosswalk_template.csv"
 @pytest.fixture(scope="module")
 def server_ctx(tmp_path_factory):
     base = tmp_path_factory.mktemp("p6-store")
-    ctx = AppContext()
+    ctx = make_test_context()
     ctx.store = ClaimStore(base_dir=base)
     srv = create_server(port=0, ctx=ctx)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -63,7 +64,7 @@ def client(server_ctx):
     def _post(path, obj, timeout=60):
         req = urllib.request.Request(
             base + path, data=json.dumps(obj).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
+            headers={"Content-Type": "application/json", **auth_headers(base)}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status, json.loads(r.read())
@@ -71,7 +72,7 @@ def client(server_ctx):
             return e.code, json.loads(e.read())
 
     def _get(path, timeout=60):
-        with urllib.request.urlopen(base + path, timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request(base + path, headers=auth_headers(base)), timeout=timeout) as r:
             return json.loads(r.read())
 
     _post.get = _get
@@ -136,9 +137,8 @@ def test_exact_crosswalk_lookup(client, catalogue):
     top = d["records"][0]
     assert top["code"] == "CC014"
     assert top["description"] == "Ryles Tube Insertion"
-    assert set(top["rates"]) == {"rate_non_nabh", "rate_nabh",
-                                 "rate_super_speciality"}
-    assert d["specialities"] and d["total"] <= 1998
+    assert set(top["rates"]) == set(RATE_COLUMNS)
+    assert d["specialities"] and d["total"] <= 2594
 
     status, d2 = client("/api/crosswalk/search",
                         {"query": "Ryles Tube Insertion"})
@@ -158,7 +158,7 @@ def test_search_unit(catalogue):
     r1 = search_catalogue(catalogue, "CC014")
     assert r1["records"][0]["code"] == "CC014"
     r2 = search_catalogue(catalogue, "", limit=5)
-    assert len(r2["records"]) == 5 and r2["total"] == 1998
+    assert len(r2["records"]) == 5 and r2["total"] == 2594
     r3 = search_catalogue(catalogue, "zzz-no-such-record")
     assert r3["total"] == 0 and r3["records"] == []
     spec = r3["specialities"][0]
@@ -166,7 +166,7 @@ def test_search_unit(catalogue):
     assert r4["total"] > 0
     assert all(x["speciality"] == spec for x in r4["records"])
     # searching never mutates the catalogue
-    assert len(catalogue) == 1998
+    assert len(catalogue) == 2594
 
 
 # ===========================================================================
@@ -200,9 +200,9 @@ def test_manual_approval_full_record(client):
     assert e["bill_reference"]["source_file"] == "SYNTHETIC_P6_BILL.pdf"
     assert e["catalogue_code"] == "CN001"
     assert e["catalogue_description"] == "Consultation OPD"
-    assert e["catalogue_rates"] == {"rate_non_nabh": "350",
-                                    "rate_nabh": "350",
-                                    "rate_super_speciality": "350"}
+    assert e["catalogue_rates"] == {"rate_general": "350.00",
+                                    "rate_semi_private": "350.00",
+                                    "rate_private": "350.00"}
     assert e["catalogue_speciality"]
     assert e["method"] == "crosswalk_manual"
     assert e["evidence"]["via"] == "crosswalk"
@@ -259,7 +259,7 @@ def test_unmapped_item_has_no_rate(client):
     assert it["match"]["status"] == "unmatched"
     assert it["calculation"]["status"] == "mapping_required"
     assert it["calculation"]["reference_rates"] is None
-    assert it["calculation"]["ward_adjusted_rate"] is None
+    assert it["calculation"]["ward_rate"] is None
     assert a["coverage"]["unmapped"] == 1
     assert a["coverage"]["approved"] == 0
 
@@ -297,8 +297,8 @@ def test_invalid_code_rejected(client, catalogue):
                        {"csv_text": csv, "source": "bad.csv", "commit": True})
     assert status == 200 and c["applied"] == 0
     assert len(c["rate_mappings"]) == 0
-    # the catalogue itself still holds 1,998 records (nothing added)
-    assert len(catalogue) == 1998
+    # the master catalogue still holds 2,594 records (nothing added)
+    assert len(catalogue) == 2594
 
 
 # ===========================================================================
@@ -428,7 +428,7 @@ def test_csv_preview_and_validation(client):
                        {"csv_text": csv, "source": "review_batch.csv",
                         "commit": True})
     assert status == 200 and c["applied"] == 2 and c["skipped"] == 3
-    assert c["production_enabled"] is False
+    assert c["production_enabled"] is True
     assert all(m["status"] == "pending" for m in c["rate_mappings"])
     assert not any(m["status"] == "approved" for m in c["rate_mappings"])
     # provenance preserved at batch and row level
@@ -506,8 +506,8 @@ def test_apply_import_rows_unit(catalogue):
     assert res == {"applied": 1, "skipped": 0}
     assert mappings[0]["status"] == "pending"
     assert mappings[0]["catalogue_rates"] == {
-        "rate_non_nabh": "689", "rate_nabh": "810",
-        "rate_super_speciality": "810"}
+        "rate_general": "810.00", "rate_semi_private": "810.00",
+        "rate_private": "810.00"}
 
 
 def test_export_csv_unit():
@@ -517,8 +517,9 @@ def test_export_csv_unit():
         "payer_group": "payer", "bill_reference": "B1",
         "catalogue_code": "CC014", "catalogue_description": "Ryles Tube "
         "Insertion",
-        "catalogue_rates": {"rate_non_nabh": "689", "rate_nabh": "810",
-                            "rate_super_speciality": "810"},
+        "catalogue_rates": {"rate_general": "810.00",
+                            "rate_semi_private": "810.00",
+                            "rate_private": "810.00"},
         "catalogue_speciality": "Critical Care Procedure",
         "method": "crosswalk_manual", "status": "approved", "version": 1,
         "reason": "reviewed", "decided_at": "2026-12-11T00:00:00Z",
@@ -530,7 +531,7 @@ def test_export_csv_unit():
     lines = csv.strip().splitlines()
     assert lines[0].startswith("mapping_id,hospital_description")
     assert "CC014" in lines[1] and "pending" not in lines[1]
-    assert "689" in lines[1] and "810" in lines[1]
+    assert "810.00" in lines[1]
     csv_all, n_all = export_mappings_csv(mappings, "all")
     assert n_all == 2
 
@@ -643,8 +644,8 @@ def test_original_amounts_unchanged(client):
     # approval stores catalogue rates SEPARATELY — hospital values not
     # touched, no amount rewritten anywhere
     e = cl["rate_mappings"][0]
-    assert e["catalogue_rates"]["rate_non_nabh"] == "2295"
-    assert got["amount"] != e["catalogue_rates"]["rate_non_nabh"]
+    assert e["catalogue_rates"]["rate_general"] == "2700.00"
+    assert got["amount"] != e["catalogue_rates"]["rate_general"]
 
 
 # ===========================================================================
@@ -702,17 +703,18 @@ def test_cghs_railway_isolation(client):
 
 
 # ===========================================================================
-# 14 — base-rate column unconfirmed; production calculation disabled
+# 14 — direct ward master rates after approval (no multipliers)
 # ===========================================================================
-def test_production_disabled_after_approval(client, catalogue):
-    assert BASE_RATE_COLUMN is None
-    assert catalogue.base_rate_column is None
-    assert set(WARD_MULTIPLIERS) == {"general", "semi", "private"}
-    assert str(WARD_MULTIPLIERS["general"]) == "1.10"
-    assert str(WARD_MULTIPLIERS["semi"]) == "1.00"
-    assert str(WARD_MULTIPLIERS["private"]) == "1.15"
+def test_direct_master_rates_after_approval(client, catalogue):
+    import app.rates as rates
+    assert not hasattr(rates, "BASE_RATE_COLUMN")
+    assert not hasattr(catalogue, "base_rate_column")
+    assert WARD_RATE_COLUMNS == {k: WARD_TO_COLUMN[k]
+                                 for k in ("general", "semi", "private")}
+    assert set(WARD_RATE_COLUMNS) == {"general", "semi", "private"}
 
-    ext = _synth(_proc("Non Invasive Procedure", "Ryles Tube Insertion"))
+    ext = _synth(_proc("Non Invasive Procedure", "Ryles Tube Insertion",
+                       qty="2.00", amount="1620.00"))
     cid = _save(client, ext, "p6-prod")
     a = _analysis(client, ext)
     it = a["items"][0]
@@ -720,19 +722,21 @@ def test_production_disabled_after_approval(client, catalogue):
         "action": "approve", "item_ref": it["ref"], "catalogue_code": "CC014",
         "via": "crosswalk", "note": "reviewed against catalogue"})
     assert status == 200
-    assert d["base_rate_column"] is None
-    assert d["production_enabled"] is False
+    assert "base_rate_column" not in d
+    assert d["production_enabled"] is True
     a2 = _analysis(client, ext, rate_mappings=d["rate_mappings"],
-                   ward="private")
-    assert a2["production_enabled"] is False
-    assert a2["base_rate_column"] is None
-    assert a2["ward_multiplier"] == "1.15"
+                   ward="general")
+    assert a2["production_enabled"] is True
+    assert "ward_multiplier" not in a2
+    assert a2["ward_rate_column"] == "rate_general"
     calc = a2["items"][0]["calculation"]
-    assert calc["status"] == "pending_confirmation"
-    assert calc["ward_adjusted_rate"] is None
-    assert calc["calculated_amount"] is None
-    # all three original columns preserved separately as reference
+    assert calc["status"] == "calculated"
+    assert calc["master_rate_raw"] == "810.00"
+    assert calc["ward_rate"] == "810.00"
+    assert calc["calculated_amount"] == "1,620.00"
+    assert calc["difference"] == "0.00"
+    # all three ward master columns preserved verbatim as reference
     assert calc["reference_rates"] == {
-        "rate_non_nabh": "689", "rate_nabh": "810",
-        "rate_super_speciality": "810"}
-    assert a2["stats"]["ward_calculated"] == 0
+        "rate_general": "810.00", "rate_semi_private": "810.00",
+        "rate_private": "810.00"}
+    assert a2["stats"]["ward_calculated"] == 1

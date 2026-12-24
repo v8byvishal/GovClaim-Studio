@@ -1,105 +1,102 @@
 # GovClaim Studio — Windows Portable Edition
 
-**Plain-English guide for a hospital PC. No programming knowledge needed.**
+**Simple guide for a hospital PC. No programming knowledge needed.**
 
 ---
 
-## 1. What this is
+## 1. Open the application (one double-click)
 
-GovClaim Studio is a local application that prepares draft medical-claim
-documents from scanned hospital bills. This package contains everything it
-needs to run on a Windows PC:
-
-- **No Python, Node, Docker, Git, or internet connection is required.**
-- **No administrator (admin) rights are required.**
-- Nothing is installed system-wide. Everything runs from this folder.
-
-## 2. Requirements
-
-- Windows 10 or 11, 64-bit (any modern hospital desktop or laptop).
-- Nothing else.
-
-## 3. How to start
-
-1. Extract the **full** zip file to a normal folder, e.g.
+1. Extract the **full** portable ZIP into one normal folder, for example
    `C:\Tools\GovClaim-Studio-Windows-Portable`.
-2. Keep the folder structure — do not move `GovClaimStudio.exe` out on its own.
-3. Double-click **`START_GOVCLAIM_STUDIO.bat`**.
-4. A black console window opens (this is normal — keep it open) and your
-   default web browser opens the application at
-   **http://127.0.0.1:8765/**.
-5. If the browser does not open by itself, open it manually and type that
-   address.
+2. Double-click **`GovClaim Studio.exe`** in that folder.
+3. Wait a few seconds. A small **"GovClaim Studio — Running"** window appears
+   and your default browser opens the application automatically.
 
-> The application runs **only on this computer** (address `127.0.0.1`).
+You do **not** need CMD, Python, Node.js, Docker, PowerShell or administrator
+rights. No black command window stays open during normal use.
+
+> The application runs **only on this computer** (`http://127.0.0.1:8765/`).
 > Other computers on the hospital network cannot reach it.
 
-## 4. How to stop
+If the browser does not open by itself, the running window shows the address
+`http://127.0.0.1:8765/` — you can copy it into your browser.
 
-- Double-click **`STOP_GOVCLAIM_STUDIO.bat`**, **or**
-- simply close the black console window.
+## 2. Close the application (no hidden background server)
 
-`STOP_GOVCLAIM_STUDIO.bat` stops **only** GovClaim Studio. It never touches
-other programs, never asks for admin rights, and uses no PowerShell.
+Choose whichever is easiest:
 
-## 5. Where your data is stored
+- Click **`Exit GovClaim Studio`** inside the application (confirm when asked), **or**
+- Click **`Exit GovClaim Studio`** in the small "GovClaim Studio — Running"
+  window and choose **Yes**, **or**
+- Close that small "GovClaim Studio — Running" window and choose **Yes**, **or**
+- Double-click **`STOP_GOVCLAIM_STUDIO.bat`** (optional shortcut).
 
-All your saved claims, settings and the encryption key live **outside**
-this package, in your personal Windows folder:
+Only the GovClaim Studio server is stopped — no other programs are touched,
+and port 8765 is released. You can double-click `GovClaim Studio.exe` again
+at any time.
+
+**Do not just close the browser tab** without exiting — use one of the options
+above so the application stops cleanly.
+
+## 3. First-time owner setup
+
+Saved Bills and Exit from inside the browser require the Owner/Admin passphrase
+provided for your installation (unlock via **Owner unlock** in the top bar).
+The launcher's own **Exit GovClaim Studio** window button needs no passphrase.
+
+## 4. Where your data is stored
+
+Saved claims, settings, the DPAPI-protected encryption key, diagnostic logs
+and the stop-helper PID file live **outside** this folder, in your personal
+Windows folder:
 
 ```
 %LOCALAPPDATA%\GovClaimStudio\
 ```
 
-- `claims\` — your encrypted claim files
-- `claim_key.bin` — the encryption key, protected by Windows itself (DPAPI)
+- `claims\` — your encrypted claim files (AES-256-GCM)
+- `claim_key.bin` — encryption key protected by Windows DPAPI (CurrentUser)
 - `catalogue\` — any Railway rates catalogue you import
-- `govclaim.pid` — a small helper file used to stop the app cleanly
+- `logs\` — `launcher.log`, `backend.log`, `server.log` (for support)
+- `govclaim.pid` — helper file used by `STOP_GOVCLAIM_STUDIO.bat`
 
-Because the data lives here, you can delete or update the application
-folder freely — **your claims are never inside it** and never appear in a
-copy of this zip.
+Because data lives outside the application folder, you can delete or update
+this folder freely without losing claims. No claims, keys or patient PDFs are
+inside the portable ZIP.
 
-## 6. Security facts
+## 5. Security facts
 
-- Your data is encrypted with **AES-256-GCM**. The key is protected by
-  **Windows DPAPI for your Windows user account** — it cannot be read by
-  other users or copied to another PC and used there.
-- The application listens on **127.0.0.1 only** — no network exposure.
-- The package contains **no** patient data, no claims, no keys, and no
-  private test files.
+- Owner/Admin authentication, CSRF protection, AES-256-GCM encrypted storage
+  and loopback-only binding (`127.0.0.1`) are all active.
+- CGHS rates come directly from the three authoritative ward master workbooks
+  (General / Semi Private / Private). No multipliers or invented rates.
+- Railway rates stay pending until the official catalogue is imported.
+- Preserved legacy archive `reference\original_legacy_app.zip` is checked at
+  startup and must never be extracted or run.
 
-## 7. Known limitations (unchanged from the source project)
+## 6. If something goes wrong
 
-- The Semi-Private ward **base-rate column is unconfirmed** — base-rate
-  ward calculations stay disabled.
-- Production **CGHS rate calculations are disabled** (raw rates only).
-- **Railway rate catalogue and Railway portal mappings are pending** samples.
-- **CGHS portal mappings are pending** a portal sample.
-- **All PDFs produced are drafts for human review — never submit them as
-  official claim forms without verification.**
-- Rates are never invented or unlocked by the packaging step.
-
-## 8. Troubleshooting
+The application shows a readable error message and writes details to
+`%LOCALAPPDATA%\GovClaimStudio\logs\`:
 
 | Symptom | What to do |
 | --- | --- |
-| "port already in use" | Another copy may already be running — run `STOP_GOVCLAIM_STUDIO.bat`, then start again. |
-| Browser does not open | Visit http://127.0.0.1:8765/ manually. |
-| Windows SmartScreen warning | This is an unsigned application; choose "More info" → "Run anyway" **only** if you obtained this zip from your trusted source. |
-| Window flashes and closes | Read the message; re-extract the full zip (files may be missing). |
-| PDF shows boxes instead of ₹ | Re-extract the full zip — the bundled font files are missing. |
+| "already running" | Use the "GovClaim Studio — Running" window to exit, then start again. |
+| Error dialog on start | Note the message; share `logs\launcher.log` and `logs\backend.log` with support. |
+| Browser does not open | The running window shows `http://127.0.0.1:8765/`. |
+| Windows SmartScreen warning | This build is unsigned; choose "More info" → "Run anyway" **only** if you trust the source. |
+| PDF shows boxes instead of ₹ | Re-extract the full ZIP (bundled DejaVu fonts are missing). |
 
-## 9. Files in this package
+## 7. Files in this package
 
 | File | Purpose |
 | --- | --- |
-| `GovClaimStudio\` | The application and its runtime (do not edit) |
-| `START_GOVCLAIM_STUDIO.bat` | Starts the application and opens the browser |
-| `STOP_GOVCLAIM_STUDIO.bat` | Stops only the application |
+| `GovClaim Studio.exe` | **Double-click this to open the app** |
+| `GovClaimStudio\` | Application engine and bundled runtime (do not edit) |
+| `START_GOVCLAIM_STUDIO.bat` | Optional start shortcut (calls `GovClaim Studio.exe`) |
+| `STOP_GOVCLAIM_STUDIO.bat` | Optional stop shortcut |
 | `README_WINDOWS_ENGLISH.md` | This guide |
 | `BUILD_INFO.txt` | Build date, version and checksums |
 
 ---
-*GovClaim Studio — Windows portable build (Phase 10).*
 *Claims produced are drafts requiring human verification.*

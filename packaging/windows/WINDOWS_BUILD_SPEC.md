@@ -68,7 +68,7 @@ caches, temporary logs.
 | --- | --- |
 | `app/static` → `app/static` | UI served by `app/server.py` (`STATIC_DIR`) — resolved via `app/paths.py:resource_root()` when frozen. |
 | `data/fonts` → `data/fonts` | DejaVu Sans / Bold / Mono (+ license) for `app/pdfgen.py` (₹ glyph); replaces the hardcoded Linux font path. |
-| `data/catalogue/cghs_rates.json` | Read-only CGHS catalogue (1,998 records) resolved via `ROOT` = `_MEIPASS` when frozen. |
+| `data/catalogue/cghs_rates.json` | Read-only CGHS master catalogue (2,594 records from the three ward workbooks) resolved via `ROOT` = `_MEIPASS` when frozen. No source workbook or legacy rate PDF is needed at runtime. |
 | `collect_all` for `pdfminer`, `pypdfium2`, `fpdf`, `PIL`, `cryptography`, `charset_normalizer` | Data files and native libraries that static analysis misses (pdfminer operator maps, pypdfium2 `.dll`, fpdf fonts, PIL plugins, OpenSSL binaries). |
 | `tkinter` excluded | Unused; avoids shipping an extra GUI runtime. |
 

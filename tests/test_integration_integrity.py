@@ -32,9 +32,10 @@ import pytest
 
 import app.crypto
 import app.server
-from app.rates import BASE_RATE_COLUMN, WARD_MULTIPLIERS
+from app.rates import WARD_RATE_COLUMNS
 from app.server import AppContext, DEFAULT_HOST, Handler, create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 _dumps = json.dumps
 
@@ -56,7 +57,7 @@ class _Resp:
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
-    ctx = AppContext()
+    ctx = make_test_context()
     claims_base = pathlib.Path(tmp_path_factory.mktemp("integ-claims"))
     ctx.store = ClaimStore(base_dir=claims_base)
     srv = create_server(port=0, ctx=ctx)
@@ -69,7 +70,7 @@ def env(tmp_path_factory):
         def post(path, payload, timeout=60):
             req = urllib.request.Request(
                 base + path, data=_dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"}, method="POST")
+                headers={"Content-Type": "application/json", **auth_headers(base)}, method="POST")
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     return _Resp(resp.status, resp.read())
@@ -78,7 +79,7 @@ def env(tmp_path_factory):
 
         @staticmethod
         def get(path, timeout=120):
-            req = urllib.request.Request(base + path, method="GET")
+            req = urllib.request.Request(base + path, method="GET", headers=auth_headers(base))
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     return _Resp(resp.status, resp.read())
@@ -204,34 +205,35 @@ def _pdf_text(doc):
 # §5 — rate/ward integrity at the API level
 # ===========================================================================
 
-def test_api_rate_matching_never_calculates_with_assumed_column(env):
-    """All three wards: production disabled, correct multiplier echoed,
-    zero calculated amounts — the unconfirmed Semi-Private base-rate
-    column is never assumed (no Non-NABH/NABH/Super-Speciality pick)."""
-    assert BASE_RATE_COLUMN is None
-    assert set(WARD_MULTIPLIERS) == {"general", "semi", "private"}
-    assert str(WARD_MULTIPLIERS["general"]) == "1.10"
-    assert str(WARD_MULTIPLIERS["semi"]) == "1.00"
-    assert str(WARD_MULTIPLIERS["private"]) == "1.15"
+def test_api_rate_matching_uses_direct_ward_master_rates(env):
+    """All three wards: direct master-rate columns, NO multipliers, no
+    calculated amount without an approved mapping (no assumed column)."""
+    import app.rates as rates
+    assert not hasattr(rates, "BASE_RATE_COLUMN")
+    assert set(WARD_RATE_COLUMNS) == {"general", "semi", "private"}
+    assert WARD_RATE_COLUMNS["general"] == "rate_general"
+    assert WARD_RATE_COLUMNS["semi"] == "rate_semi_private"
+    assert WARD_RATE_COLUMNS["private"] == "rate_private"
 
     ext = _extraction([_item(1)])
-    for ward, mult in (("general", "1.10"), ("semi", "1.00"),
-                       ("private", "1.15")):
+    for ward, col in (("general", "rate_general"),
+                      ("semi", "rate_semi_private"),
+                      ("private", "rate_private")):
         r = env.post("/api/rates/match",
                      {"extraction": ext, "scheme": "cghs", "ward": ward})
         assert r.status_code == 200, r.get_data(as_text=True)
         data = r.get_json()
-        assert data["production_enabled"] is False, ward
-        assert data["base_rate_column"] is None, ward
-        assert data["ward_multiplier"] == mult, ward
-        assert data["stats"].get("ward_calculated", 0) == 0, ward
-        assert data["stats"].get("pending_confirmation", 0) >= 0, ward
+        assert data["production_enabled"] is True, ward
+        assert "base_rate_column" not in data, ward
+        assert "ward_multiplier" not in data, ward
+        assert data["ward_rate_column"] == col, ward
+        assert data["rate_source"] == "direct_master_ward_rates", ward
         for it in data["items"]:
-            calc = it.get("calc") or {}
-            assert calc.get("status") != "calculated", (ward, calc)
-            assert calc.get("calculated_amount") in (None, ""), (ward, calc)
-            # no rate column silently chosen
-            assert calc.get("base_rate_column") is None, (ward, calc)
+            calc = it.get("calculation") or {}
+            assert calc["status"] == "mapping_required", (ward, calc)
+            assert calc.get("calculated_amount") is None, (ward, calc)
+            assert calc.get("ward_rate") is None, (ward, calc)
+            assert "base_rate_column" not in calc, (ward, calc)
 
 
 # ===========================================================================
@@ -334,7 +336,7 @@ def test_original_discrepancies_preserved_end_to_end(env):
 
 def test_default_bind_is_loopback_only():
     assert DEFAULT_HOST == "127.0.0.1"
-    srv = create_server(port=0)
+    srv = make_test_server(port=0)
     try:
         host = srv.server_address[0]
         assert host in ("127.0.0.1", "::1"), host
@@ -453,49 +455,36 @@ def test_windows_dpapi_code_path_present_but_runtime_unverified():
 # available in this environment — reported honestly in PHASE_9_REPORT)
 # ===========================================================================
 
-def test_four_nav_sections_and_single_scheme_active():
-    for screen in ("cghs", "railway", "saved", "settings"):
-        assert f'id="page-{screen}"' in HTML, screen
-    nav = set(re.findall(r'<button class="nav-btn[^"]*" data-page="(\w+)"',
-                         HTML))
-    assert nav == {"cghs", "railway", "saved", "settings"}, nav
-    active = re.findall(r'<section class="[^"]*active[^"]*" id="page-(\w+)"',
-                        HTML)
-    assert active == ["cghs"], active          # never two scheme screens
+def test_reference_workspace_single_scheme_active():
+    """Phase 2 rebuilt UI: compact reference layout with one active scheme."""
+    assert 'data-s="CGHS" class="on"' in HTML
+    assert 'data-s="Railway">Railway' in HTML
+    assert "Vishal Chauhan · OWNER · ADMIN" in HTML
+    assert 'id="final-bill"' in HTML
+    assert "page-cghs" not in HTML          # old dashboard layout retired
 
 
-def test_finalize_label_is_draft_only():
-    assert HTML.count("Finalize Draft PDF") == 2
+def test_draft_pdf_label_is_draft_only():
+    """Every PDF produced is an honest draft; no official form is claimed."""
+    assert "DRAFT — PORTAL FORMAT NOT VERIFIED" in (ROOT / "app" / "billpdf.py").read_text(encoding="utf-8")
     assert "Finalize Claim PDF" not in HTML
-    assert HTML.count("Preview Draft PDF") == 2
 
 
 def test_saved_claim_names_neutral():
-    """Saved-list rows and default titles never expose patient names."""
-    assert "bits=c.title||'(untitled draft)'" in HTML
-    assert "patient.patient_name||bill" not in HTML
-    assert "pick('patient').patient_name ||" not in HTML
-    assert "c.patient_name,c.bill_number" not in HTML
+    """Saved-list rendering is scheme-scoped and uses backend revision ids."""
+    assert "saved=flat.filter(c=>c.scheme===sc())" in HTML
+    assert "data-open=" in HTML
 
 
 def test_disabled_actions_explain_themselves():
-    # rate workbench: commit disabled until pending rows exist, labelled
-    assert "Commit import — pending only" in HTML
-    # Railway import: commit gated behind a preview, helper says so
-    assert "import preview required" in HTML
-    assert "No import preview yet" in HTML
-    # production calculation disabled with a full explanation
-    assert ("Production calculation is disabled until the Semi-Private "
-            "base-rate column is explicitly confirmed" in HTML)
+    assert "Railway pending_catalogue — code calculations disabled." in HTML
+    assert "no CGHS fallback" in HTML
+    assert "Exact selected-ward master rate" in HTML
+    assert "Quantity must be explicitly entered as a number greater than zero" in HTML
 
 
 def test_errors_visible_and_placeholders_removed():
-    # failure paths surface to the user (toast / feedback, not swallowed)
-    for marker in ("Save failed", "Preview failed", "Finalize failed"):
+    for marker in ("Save rejected:", "PDF failed:", "PDF nahi khul payi:"):
         assert marker in HTML, marker
-    # stale/false placeholder copy is gone
     assert "backend is not connected" not in HTML
     assert "Encrypted claim saving will be connected" not in HTML
-    assert "Pending" not in HTML.split("PDF renderer")[1][:200]
-    # dept tabs without an extraction give an accurate next step
-    assert "No extraction loaded yet — upload a hospital PDF" in HTML

@@ -173,6 +173,30 @@ def extract_bill(source: Union[str, os.PathLike, bytes, bytearray, io.IOBase],
 
             departments, dept_warnings, _ = extract_departments(pages)
             warnings.extend(dept_warnings)
+            if not any(d.get("items") for d in departments):
+                # Phase 3: non-Apollo / simpler whitespace-table layouts.
+                # The specialised fixed-column parser is tried first; the
+                # generic fallback only runs when it found zero line items.
+                from .generic import extract_generic_items
+                g_departments, g_warnings = extract_generic_items(pages, scheme)
+                # Always preserve fallback parser warnings — even when no
+                # items were parsed, the reviewer needs to know why.
+                warnings.extend(g_warnings)
+                if any(d.get("items") for d in g_departments):
+                    departments = g_departments
+                    warnings.append(ExtractedWarning(
+                        code="generic_layout_used",
+                        message="Fixed-column Apollo layout not detected — "
+                                "used conservative generic table parser; "
+                                "review every extracted row before use.",
+                        page=1, severity="info"))
+                else:
+                    warnings.append(ExtractedWarning(
+                        code="generic_layout_no_items",
+                        message="No item table could be parsed from this PDF; "
+                                "no rows were invented. Add items manually "
+                                "after reviewing the original PDF.",
+                        page=1, severity="warning"))
     finally:
         if owned_stream is not None:
             owned_stream.close()

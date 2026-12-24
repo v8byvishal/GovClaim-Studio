@@ -60,15 +60,19 @@ def test_ui_working_copy_is_separate_from_original():
 
 def test_catalogue_json_keeps_raw_source_values():
     payload = json.loads(CGHS_CATALOGUE_JSON.read_text(encoding="utf-8"))
-    assert payload["base_rate_column"] is None
+    assert "base_rate_column" not in payload
+    assert "ward_multiplier_applied" not in payload
+    assert payload["rate_source"] == "direct_master_ward_rates"
     by_code = {r["code"]: r for r in payload["records"]}
     cn001 = by_code["CN001"]
-    # raw printed rate strings preserved verbatim, no computed/base fields
-    assert cn001["rate_non_nabh_raw"] == "350"
-    assert cn001["rate_nabh_raw"] == "350"
-    assert cn001["rate_super_speciality_raw"] == "350"
+    # raw workbook rate strings preserved verbatim, no computed/base fields
+    assert cn001["rate_general_raw"] == "350.00"
+    assert cn001["rate_semi_private_raw"] == "350.00"
+    assert cn001["rate_private_raw"] == "350.00"
     assert cn001["description"] == "Consultation OPD"
-    assert cn001["source_file"] == "New CGHS rates applicable to empanelled.pdf"
+    assert "Cghs_Rate GENERAL WARD.xlsx" in cn001["source_file"]
+    assert cn001["source_rows"] == {"general": 3, "semi_private": 3,
+                                    "private": 3}
     for key in ("base_rate", "rate_base", "ward_adjusted", "multiplier"):
         assert key not in cn001
 

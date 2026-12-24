@@ -15,13 +15,14 @@ import urllib.request
 import pytest
 
 from app.server import create_server
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture(scope="module")
 def server():
-    srv = create_server(port=0)
+    srv = make_test_server(port=0)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     yield srv
@@ -34,7 +35,7 @@ def _post(url, payload, timeout=30):
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", **auth_headers(url.rsplit("/api/",1)[0])},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -84,8 +85,8 @@ def test_claim_save_stores_extraction_and_corrections_separately(server):
     assert status == 201 and data["saved"], data
     claim_id = data["claim_id"]
     try:
-        with urllib.request.urlopen(
-                f"{base}/api/claims/cghs/{claim_id}", timeout=10) as resp:
+        with urllib.request.urlopen(urllib.request.Request(
+                f"{base}/api/claims/cghs/{claim_id}", headers=auth_headers(base)), timeout=10) as resp:
             stored = json.loads(resp.read().decode("utf-8"))
         # originals preserved in the extraction snapshot
         assert stored["extraction"]["patient"]["patient_name"]["value"] == \
@@ -104,25 +105,19 @@ def test_claim_save_stores_extraction_and_corrections_separately(server):
 
 
 def test_ui_is_wired_to_extraction_service():
+    """Phase 2 workspace: PDF extraction populates candidates only and
+    never overwrites confirmed manual patient corrections."""
     html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    # real endpoint + extraction state
-    assert "api/extract" in html
-    assert "window.GCSX" in html
-    assert "extractionPanel" in html
-    # uncertainty / discrepancy marks
-    assert "review-mark" in html
-    assert "warn-item" in html
-    # corrections recorded separately from originals
-    assert "currentCorrections" in html
-    assert "originals" in html
-    # dynamic department tabs + evidence column
-    assert "data-xdept" in html
-    assert "source_page" in html
-    # Phase 8: draft PDF generation is wired to the real endpoints
+    assert "api('extract'" in html
+    assert "api('rates/match'" in html
+    assert "extractPatientCandidates" in html
+    assert "recordCorrection" in html
+    assert "confirmed" in html
+    assert "corrections" in html
+    assert "data-p=" in html
+    assert "data-cand=" in html
+    # Phase 2: compact Final Bill PDF + saved-bill PDF endpoints are real
     assert "Connect the final PDF rendering backend" not in html
-    assert "/pdf/preview" in html
-    assert "/pdf/finalize" in html
-    assert "Preview Draft PDF" in html
-    # Phase 1 navigation and save wiring preserved
-    assert 'id="page-cghs"' in html
-    assert "GCS.saveDraft" in html
+    assert "'/api/bill/pdf'" in html
+    assert "/bill/pdf`" in html
+    assert "'claims?" in html

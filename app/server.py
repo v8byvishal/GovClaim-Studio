@@ -8,26 +8,41 @@ never written to disk.
 Serves the Phase 1 UI (a working copy of the audited starter) and a small
 JSON API used by the interface:
 
-    GET  /api/health                service status
-    GET  /api/catalogue/cghs        CGHS catalogue metadata (1998 records)
+    GET  /api/health                service status (public configuration)
+    GET  /api/catalogue/cghs        CGHS master catalogue metadata (2594 records)
     GET  /api/catalogue/railway     Railway catalogue status (pending)
-    GET  /api/claims?scheme=X       list saved claims for a scheme
-    POST /api/claims                save a claim draft (scheme-separated)
+    GET  /api/auth/session          current Owner/Admin session status
+    POST /api/auth/login            Owner/Admin passphrase → session cookie + CSRF
+    POST /api/auth/logout           end the Owner/Admin session
+    GET  /api/claims?scheme=X       list saved claims (authenticated owner only)
+    POST /api/claims                save a claim draft (authenticated + CSRF)
     POST /api/extract               Phase 2: extract an uploaded hospital PDF
+    POST /api/extract/review        Phase 3: evidenced PDF review (no load)
+    POST /api/extraction/confirm    Phase 3: explicit reviewer confirmation gate
 
-No authentication, no cloud, no external services — a local desktop
-workflow. Run:  python -m app.server
+All saved-claim routes and all state-changing routes require a valid,
+unexpired Owner/Admin session cookie and (for POST) a matching X-GCS-CSRF
+token. No cloud or external services — a local desktop workflow.
+Run:  python -m app.server
 """
 from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
+import re
+import threading
+import time
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from pdfplumber.utils.exceptions import PdfminerException as pdf_errors
+
+from .auth import (ABSOLUTE_TTL_SECONDS, CSRF_HEADER, IDLE_TTL_SECONDS,
+                   ROLE_OWNER, SESSION_COOKIE, OwnerAuth)
 from .catalogue import (CGHSRateCatalogue, RAILWAY_CATALOGUE_JSON,
                         RailwayRateCatalogue, RateCatalogueError)
 from .models import (
@@ -69,8 +84,9 @@ _CONTENT_TYPES = {
 class AppContext:
     """Shared state for the server process."""
 
-    def __init__(self, railway_catalogue_path=None):
+    def __init__(self, railway_catalogue_path=None, auth: OwnerAuth | None = None):
         self.store = ClaimStore()
+        self.auth = auth or OwnerAuth()
         self.cghs_catalogue = CGHSRateCatalogue.load()
         # Phase 7: the Railway store loads the user's own imported file
         # when one exists (env override for isolated tests); otherwise it
@@ -80,6 +96,11 @@ class AppContext:
                 or str(RAILWAY_CATALOGUE_JSON))
         self.railway_catalogue = RailwayRateCatalogue.load_installed(
             Path(path))
+        # Phase 3: per-scheme reviewer workspace state (in-memory only).
+        # Only /api/extraction/confirm may populate it after explicit review.
+        self.workspace = {"cghs": {}, "railway": {}}
+        # Graceful shutdown signal used by POST /api/app/exit (owner + CSRF).
+        self.shutdown_event = threading.Event()
 
 
 def _money_or_none(value):
@@ -90,17 +111,44 @@ def _money_or_none(value):
     return parse_money(str(value))
 
 
+def validate_extraction_quantities(extraction: dict, scheme: str) -> None:
+    """Reject a claim save if any payable procedure line has no explicit
+    valid quantity > 0. Zero, negative, empty and non-numeric quantities
+    never reach claim totals or generated PDFs."""
+    if scheme != "cghs" or not isinstance(extraction, dict):
+        return
+    from .qty import QuantityValidationError, parse_payable_qty
+    from .rates import classify_item
+    for dept in extraction.get("departments") or []:
+        for item in (dept.get("items") or []):
+            if classify_item(item)["category"] != "Procedure":
+                continue
+            try:
+                parse_payable_qty(item.get("qty"))
+            except QuantityValidationError as exc:
+                label = item.get("sl_no") or \
+                    item.get("service_code") or \
+                    item.get("item_name") or "unknown line"
+                raise ValueError(
+                    f"Procedure line SL {label}: {exc}") from exc
+
+
 def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
     """Build a scheme-correct claim document from a UI payload.
 
-    Raises ValueError on unknown scheme, bad money, or a scheme/class
-    mismatch. Money strings are parsed strictly — malformed values are
-    rejected, never guessed.
+    Raises ValueError on unknown scheme, bad money, bad procedure quantity,
+    or a scheme/class mismatch. Money and quantity strings are parsed
+    strictly — malformed values are rejected, never guessed.
     """
     scheme = payload.get("scheme")
     if scheme not in ("cghs", "railway"):
         raise ValueError(f"unknown scheme: {scheme!r}")
     claim = new_claim(scheme)
+    if scheme == "railway" and (payload.get("code_rows")
+                                or payload.get("rate_mappings")):
+        raise ValueError(
+            "Railway catalogue pending — calculations are disabled; "
+            "CGHS codes, rates and portal rows are never used for Railway")
 
     title = payload.get("title") or ""
     ward = payload.get("ward_category") or "semi"
@@ -172,6 +220,15 @@ def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
     if extraction is not None:
         if not isinstance(extraction, dict):
             raise ValueError("extraction must be an object")
+        validate_extraction_quantities(extraction, scheme)
+        # Preserve the Phase 2 workspace's explicit code+qty rows, manual
+        # annexure items and reconciliation inside the encrypted claim so
+        # reopen / undo / PDF reproduce the exact reviewed bill.
+        bill_keys = ("code_rows", "manual_items", "reconciliation")
+        if any(k in payload for k in bill_keys):
+            extraction = dict(extraction)
+            extraction["bill_payload"] = {
+                k: payload[k] for k in bill_keys if k in payload}
         claim.extraction = extraction
     corrections = payload.get("corrections")
     if corrections is not None:
@@ -240,33 +297,95 @@ def build_claim(payload: dict, catalogue=None) -> ClaimDocument:
     return claim
 
 
+# Absolute filesystem paths (POSIX or Windows) must never appear in API
+# error bodies — they disclose the local user's directory layout.
+_PATH_IN_ERROR = re.compile(
+    r"(?:[A-Za-z]:\\|\/)(?:[^\s'\":\\]+\/)*[^\s'\":\\]+\.(?:json|pdf|py|html|txt|xlsx)",
+    re.IGNORECASE,
+)
+
+
+def _safe_error(exc: BaseException) -> str:
+    """Sanitize an exception message for client-facing error responses."""
+    text = str(exc) or exc.__class__.__name__
+    return _PATH_IN_ERROR.sub("<redacted>", text)
+
+
 class Handler(BaseHTTPRequestHandler):
     ctx: AppContext = None  # set by make_handler
     server_version = "GovClaimStudio/0.1-phase1"
 
     # -- helpers ----------------------------------------------------------
+    def _security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+
     def _send_json(self, obj, status: int = 200) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._security_headers()
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_file_bytes(self, body: bytes, content_type: str,
+                         filename: str = "") -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        if filename:
+            self.send_header("Content-Disposition",
+                             f'inline; filename="{filename}"')
+        self.send_header("Cache-Control", "no-store")
+        self._security_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _cookie(self, sid: str, *, max_age: int) -> None:
+        """HttpOnly SameSite=Strict session cookie (loopback HTTP, no Secure)."""
+        self.send_header(
+            "Set-Cookie",
+            f"{SESSION_COOKIE}={sid}; HttpOnly; SameSite=Strict; "
+            f"Path=/; Max-Age={max_age}",
+        )
+
+    def _authorize(self, method: str, route: str) -> dict | None:
+        """Enforce Owner/Admin authentication and CSRF; send 401/403 on failure.
+
+        Returns the live session dict when allowed, otherwise None (a response
+        has already been sent).
+        """
+        auth = getattr(self.ctx, "auth", None)
+        if auth is None:
+            self._send_json({"error": "owner authentication unavailable",
+                             "auth_required": True}, 503)
+            return None
+        if route == "/api/auth/login":
+            return None  # handled directly (public entry point)
+        session = auth.authenticate(self.headers.get("Cookie"))
+        if session is None:
+            self._send_json({"error": "owner session required",
+                             "auth_required": True}, 401)
+            return None
+        if method in ("POST", "PUT", "PATCH", "DELETE"):
+            token = self.headers.get(CSRF_HEADER)
+            if not auth.verify_csrf(session, token):
+                self._send_json({"error": "CSRF token required or invalid"}, 403)
+                return None
+        return session
 
     def _send_file(self, path: Path) -> None:
         if not path.is_file():
             self._send_json({"error": "not found"}, 404)
             return
         body = path.read_bytes()
-        self.send_response(200)
-        self.send_header(
-            "Content-Type",
+        self._send_file_bytes(
+            body,
             _CONTENT_TYPES.get(path.suffix.lower(), "application/octet-stream"),
         )
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
 
     def log_message(self, fmt, *args):  # quiet by default
         if os.environ.get("GOVCLAIM_ACCESS_LOG"):
@@ -277,6 +396,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
 
+        # Public configuration / login endpoints never expose patient data.
         if route in ("/", "/index.html"):
             self._send_file(STATIC_DIR / "index.html")
             return
@@ -288,14 +408,33 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send_json({"error": "not found"}, 404)
             return
+        if route == "/api/auth/session":
+            session = self.ctx.auth.authenticate(self.headers.get("Cookie"))
+            if session is None:
+                self._send_json({"authenticated": False, "role": None}, 200)
+            else:
+                self._send_json({"authenticated": True, "role": session["role"],
+                                 "csrf_token": session["csrf"],
+                                 "idle_ttl": IDLE_TTL_SECONDS,
+                                 "absolute_ttl": ABSOLUTE_TTL_SECONDS}, 200)
+            return
+        if route not in ("/api/health", "/api/settings",
+                         "/api/catalogue/cghs", "/api/catalogue/railway"):
+            if self._authorize("GET", route) is None:
+                return
+
         if route == "/api/health":
             self._send_json({
                 "status": "ok",
-                "phase": 1,
+                "phase": 2,
                 "app": "GovClaim Studio",
                 "cghs_catalogue": self.ctx.cghs_catalogue.status,
                 "railway_catalogue": self.ctx.railway_catalogue.status,
             })
+            return
+        if route == "/api/settings":
+            from .state_store import load_settings
+            self._send_json(load_settings(), 200)
             return
         if route == "/api/catalogue/cghs":
             self._send_json(self.ctx.cghs_catalogue.status)
@@ -306,21 +445,166 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/claims":
             query = parse_qs(parsed.query)
             scheme = (query.get("scheme") or ["cghs"])[0]
+            q = (query.get("q") or [""])[0].strip().lower()
+            flat = (query.get("format") or [""])[0] == "list"
             try:
-                self._send_json({"claims": self.ctx.store.list(scheme)})
+                from .legacy_compat import legacy_list_entry
+                from .state_store import list_revisions
+                claims = self.ctx.store.list(scheme)
+                if q:
+                    def _matches(c):
+                        fields = (
+                            c.get("bill_number"),
+                            (c.get("bill") or {}).get("bill_number"),
+                            c.get("patient_name"),
+                            (c.get("patient") or {}).get("patient_name"),
+                            (c.get("patient") or {}).get("ip_number"),
+                            c.get("id"), c.get("claim_id"),
+                        )
+                        return any(q in str(v or "").lower() for v in fields)
+                    claims = [c for c in claims if _matches(c)]
+                if flat:
+                    # Root app.py GET /api/claims?q=... → flat list, latest
+                    # revision per scheme+bill, newest first.
+                    best: dict = {}
+                    for c in claims:
+                        cid = c.get("claim_id")
+                        revs = list_revisions(scheme, cid) if cid else []
+                        rev = revs[-1]["rev"] if revs else 1
+                        entry = legacy_list_entry(c, rev)
+                        try:
+                            full = self.ctx.store.load(
+                                scheme, c.get("claim_id")).to_dict()
+                            entry = legacy_list_entry(full, rev)
+                        except Exception:
+                            pass
+                        key = (entry["scheme"], entry["bill"])
+                        if key not in best or rev >= best[key]["rev"]:
+                            best[key] = entry
+                    self._send_json(
+                        sorted(best.values(),
+                               key=lambda e: str(e.get("at") or ""),
+                               reverse=True)[:50], 200)
+                    return
+                # Compatibility with the user's supplied app.py claim listing
+                # (id/at/bill/name/ward/rev) alongside the secure fields.
+                for c in claims:
+                    cid = c.get("claim_id")
+                    revs = list_revisions(scheme, cid) if cid else []
+                    c["id"] = cid
+                    c["at"] = c.get("updated_at")
+                    c["bill"] = c.get("bill_number") or ""
+                    c["name"] = c.get("patient_name") or ""
+                    c["ip"] = ""
+                    c["ward"] = c.get("ward_category") or ""
+                    c["rev"] = revs[-1]["rev"] if revs else 1
+                self._send_json({"claims": claims})
             except ValueError as exc:
-                self._send_json({"error": str(exc)}, 400)
+                self._send_json({"error": _safe_error(exc)}, 400)
             return
         if route.startswith("/api/claims/"):
             parts = route.split("/")  # ['', 'api', 'claims', scheme, id]
+            if len(parts) == 4:
+                # Root app.py GET /api/claims/<id> — look up by claim ID
+                # across both isolated encrypted stores.
+                from .legacy_compat import legacy_claim_record
+                from .state_store import list_revisions
+                cid = parts[3]
+                for s in ("cghs", "railway"):
+                    try:
+                        claim = self.ctx.store.load(s, cid)
+                    except Exception:
+                        continue
+                    revs = list_revisions(s, cid)
+                    rev = revs[-1]["rev"] if revs else 1
+                    self._send_json(legacy_claim_record(claim.to_dict(), rev))
+                    return
+                self._send_json({}, 404)
+                return
             if len(parts) == 5:
                 try:
+                    from .state_store import list_revisions
                     claim = self.ctx.store.load(parts[3], parts[4])
-                    self._send_json(claim.to_dict())
+                    out = claim.to_dict()
+                    revs = list_revisions(parts[3], parts[4])
+                    out["rev"] = revs[-1]["rev"] if revs else 1
+                    out["revisions"] = revs
+                    self._send_json(out)
                 except ClaimCipherError as exc:
-                    self._send_json({"error": str(exc)}, 500)
+                    self._send_json({"error": "internal error"}, 500)
                 except (ValueError, FileNotFoundError) as exc:
-                    self._send_json({"error": str(exc)}, 404)
+                    self._send_json({"error": "claim not found"}, 404)
+                return
+            if len(parts) == 7 and parts[5] == "bill" and parts[6] == "pdf":
+                from .billpdf import render_bill_pdf
+                try:
+                    claim = self.ctx.store.load(parts[3], parts[4])
+                except (ValueError, FileNotFoundError) as exc:
+                    self._send_json({"error": "claim not found"}, 404)
+                    return
+                except ClaimCipherError as exc:
+                    self._send_json({"error": "internal error"}, 500)
+                    return
+                d = claim.to_dict()
+                ext = d.get("extraction") or {}
+                bp = ext.get("bill_payload") or {}
+                payload = {
+                    "scheme": d["scheme"],
+                    "ward_category": d.get("ward_category"),
+                    "code_rows": bp.get("code_rows") or [],
+                    "manual_items": bp.get("manual_items") or [],
+                    "reconciliation": bp.get("reconciliation") or [],
+                    "corrections": d.get("corrections") or [],
+                }
+                from .bill import build_final_bill
+                cat = (self.ctx.railway_catalogue if d["scheme"] == "railway"
+                       else self.ctx.cghs_catalogue)
+                bill = build_final_bill(payload, cat, self.ctx.railway_catalogue)
+                patient = {
+                    "bill_no": (d.get("bill") or {}).get("bill_number") or "",
+                    "bill_date": (d.get("bill") or {}).get("bill_date_raw") or "",
+                    "name": (d.get("patient") or {}).get("patient_name") or "",
+                    "age": (d.get("patient") or {}).get("age_raw") or "",
+                    "sex": (d.get("patient") or {}).get("sex") or "",
+                    "doa": (d.get("patient") or {}).get("doa_raw") or "",
+                    "dod": (d.get("patient") or {}).get("dod_raw") or "",
+                    "bpl": (d.get("patient") or {}).get("billing_type") or "",
+                    "ip_no": (d.get("patient") or {}).get("ip_number") or "",
+                    "uhid": (d.get("patient") or {}).get("uhid") or "",
+                    "doctor": (d.get("patient") or {}).get("doctor") or "",
+                }
+                from .state_store import load_settings
+                try:
+                    pdf = render_bill_pdf(bill, patient, load_settings())
+                    self._send_file_bytes(pdf, "application/pdf",
+                                          f"Final-Bill-{parts[4]}.pdf")
+                except Exception as exc:
+                    self._send_json({"error": "bill PDF failed"}, 500)
+                return
+            if len(parts) == 6 and parts[5] == "revisions":
+                from .state_store import list_revisions
+                self._send_json({"revisions": list_revisions(
+                    parts[3], parts[4])}, 200)
+                return
+            if len(parts) == 7 and parts[5] == "revisions":
+                from .state_store import list_revisions
+                try:
+                    rev = int(parts[6])
+                except ValueError:
+                    self._send_json({"error": "invalid revision"}, 400)
+                    return
+                entries = list_revisions(parts[3], parts[4],
+                                         include_snapshots=True)
+                match = next((e for e in entries if e.get("rev") == rev), None)
+                if match is None:
+                    self._send_json({"error": "revision not found"}, 404)
+                    return
+                self._send_json({
+                    "rev": rev,
+                    "at": match.get("at"),
+                    "reason": match.get("reason"),
+                    "snapshot": match.get("snapshot"),
+                }, 200)
                 return
             if (len(parts) == 7 and parts[5] == "pdf"
                     and parts[6] == "preview"):
@@ -333,8 +617,91 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/")
+
+        if route == "/api/auth/login":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if length <= 0 or length > 4096:
+                    raise ValueError("invalid login request")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                passphrase = (body or {}).get("passphrase") if isinstance(body, dict) else None
+                if not isinstance(passphrase, str):
+                    raise ValueError("passphrase required")
+                session = self.ctx.auth.login(passphrase)
+                if session is None:
+                    self._send_json({"error": "invalid owner passphrase",
+                                     "auth_required": True}, 401)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                # Cookie lifetime covers the absolute session lifetime; the
+                # server enforces both idle and absolute expiry, so an active
+                # session is never cut off by cookie expiry before idle TTL.
+                self._cookie(session["sid"], max_age=self.ctx.auth.absolute_ttl)
+                self.send_header("Cache-Control", "no-store")
+                self._security_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps({
+                    "authenticated": True,
+                    "role": session["role"],
+                    "csrf_token": session["csrf"],
+                    "idle_ttl": self.ctx.auth.idle_ttl,
+                    "absolute_ttl": self.ctx.auth.absolute_ttl,
+                }).encode("utf-8"))
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                self._send_json({"error": _safe_error(exc)}, 400)
+            return
+
+        session = self._authorize("POST", route)
+        if session is None:
+            return
+        if route == "/api/app/exit":
+            # Owner-authenticated, CSRF-protected graceful shutdown used by
+            # the in-application "Exit GovClaim Studio" control.
+            logging.info("owner requested graceful application shutdown")
+            self.ctx.shutdown_event.set()
+            self._send_json({"status": "shutting_down",
+                             "message": "GovClaim Studio is closing."}, 200)
+            return
+        if route == "/api/auth/logout":
+            self.ctx.auth.logout(session)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self._cookie("", max_age=0)
+            self.send_header("Cache-Control", "no-store")
+            self._security_headers()
+            self.end_headers()
+            self.wfile.write(b'{"authenticated": false}')
+            return
+
+        if route == "/api/settings":
+            from .state_store import save_settings
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if length <= 0 or length > 100_000:
+                    raise ValueError("missing or oversized settings body")
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                self._send_json(save_settings(payload), 200)
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                self._send_json({"error": _safe_error(exc)}, 400)
+            return
+        if route == "/api/rates/quote":
+            self._handle_rates_quote()
+            return
+        if route == "/api/bill/preview":
+            self._handle_bill_preview(as_pdf=False)
+            return
+        if route == "/api/bill/pdf":
+            self._handle_bill_preview(as_pdf=True)
+            return
         if route == "/api/extract":
             self._handle_extract()
+            return
+        if route == "/api/extract/review":
+            self._handle_extract_review()
+            return
+        if route == "/api/extraction/confirm":
+            self._handle_extraction_confirm()
             return
         if route == "/api/portal/parse":
             self._handle_portal_parse()
@@ -380,6 +747,24 @@ class Handler(BaseHTTPRequestHandler):
                     return
         self._send_json({"error": "not found"}, 404)
 
+    def _unsupported_or_unauthorized(self, method: str) -> None:
+        """Never emit Python's default HTML error page for mutating methods."""
+        parsed = urlparse(self.path)
+        route = parsed.path.rstrip("/")
+        session = self._authorize(method, route)
+        if session is None:
+            return
+        self._send_json({"error": "method not allowed"}, 405)
+
+    def do_DELETE(self) -> None:
+        self._unsupported_or_unauthorized("DELETE")
+
+    def do_PUT(self) -> None:
+        self._unsupported_or_unauthorized("PUT")
+
+    def do_PATCH(self) -> None:
+        self._unsupported_or_unauthorized("PATCH")
+
     def _handle_claim_save(self) -> None:
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -388,26 +773,40 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ValueError("body must be a JSON object")
+            from .legacy_compat import is_legacy_payload, normalize_legacy_payload
+            from .state_store import append_revision, list_revisions
+            if is_legacy_payload(payload):
+                payload = normalize_legacy_payload(payload)
             _scheme = payload.get("scheme")
             _cat = (self.ctx.railway_catalogue if _scheme == "railway"
                     else self.ctx.cghs_catalogue)
+            prior = None
+            req_id = payload.get("claim_id")
+            if isinstance(req_id, str) and req_id:
+                try:
+                    prior = self.ctx.store.load(_scheme, req_id)
+                except Exception:
+                    prior = None
             claim = build_claim(payload, catalogue=_cat)
+            if prior is not None:
+                claim.claim_id = prior.claim_id
+                claim.created_at = prior.created_at
             # Phase 7: a save that OMITS these keys must not wipe decisions
             # or mappings already recorded on the stored claim (the UI
             # resends them when loaded; API clients may not). Same-scheme
             # claims only — a claim id from another scheme never loads.
-            if claim.claim_id and ("duplicate_decisions" not in payload
-                                   or "rate_mappings" not in payload):
-                try:
-                    prior = self.ctx.store.load(claim.scheme, claim.claim_id)
-                except Exception:
-                    prior = None
-                if prior is not None:
-                    if "duplicate_decisions" not in payload:
-                        claim.duplicate_decisions = prior.duplicate_decisions
-                    if "rate_mappings" not in payload:
-                        claim.rate_mappings = prior.rate_mappings
+            if prior is not None:
+                if "duplicate_decisions" not in payload:
+                    claim.duplicate_decisions = prior.duplicate_decisions
+                if "rate_mappings" not in payload:
+                    claim.rate_mappings = prior.rate_mappings
             path = self.ctx.store.save(claim)
+            rev = append_revision(
+                claim.scheme, claim.claim_id,
+                snapshot=prior.to_dict() if prior is not None else None,
+                reason=payload.get("revision_reason") or
+                       ("Saved bill update" if prior is not None
+                        else "Initial save"))
             self._send_json({
                 "saved": True,
                 "claim_id": claim.claim_id,
@@ -415,11 +814,13 @@ class Handler(BaseHTTPRequestHandler):
                 "status": claim.status,
                 "file": str(path.name),
                 "source_conflicts": claim.source_conflicts,
+                "rev": rev,
+                "revisions": list_revisions(claim.scheme, claim.claim_id),
             }, 201)
         except (ValueError, InvalidOperation, RateCatalogueError, json.JSONDecodeError) as exc:
-            self._send_json({"saved": False, "error": str(exc)}, 400)
+            self._send_json({"saved": False, "error": _safe_error(exc)}, 400)
         except Exception as exc:  # honest failure, never a fake success
-            self._send_json({"saved": False, "error": f"save failed: {exc}"}, 500)
+            self._send_json({"saved": False, "error": "save failed"}, 500)
 
 
     def _handle_claim_pdf(self, scheme: str, claim_id: str,
@@ -440,10 +841,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             claim = self.ctx.store.load(scheme, claim_id)
         except ClaimCipherError as exc:
-            self._send_json({"error": str(exc)}, 500)
+            self._send_json({"error": "internal error"}, 500)
             return
         except (ValueError, FileNotFoundError) as exc:
-            self._send_json({"error": str(exc)}, 404)
+            self._send_json({"error": "claim not found"}, 404)
             return
 
         catalogue = (self.ctx.railway_catalogue if scheme == "railway"
@@ -482,7 +883,7 @@ class Handler(BaseHTTPRequestHandler):
                 "blocking": [],
             })
         except Exception as exc:  # honest failure, never a fake success
-            self._send_json({"error": f"PDF generation failed: {exc}"}, 500)
+            self._send_json({"error": "PDF generation failed"}, 500)
 
     def _handle_portal_parse(self) -> None:
         """POST /api/portal/parse — conservative portal preview parse.
@@ -542,9 +943,9 @@ class Handler(BaseHTTPRequestHandler):
                     parsed, [c for c in corrections if isinstance(c, dict)])
             self._send_json(parsed, 200)
         except (ValueError, json.JSONDecodeError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:  # honest failure, never a fake success
-            self._send_json({"error": f"parse failed: {exc}"}, 500)
+            self._send_json({"error": "parse failed"}, 500)
 
     # ------------------------------------------------------------------
     # Phase 4 — duplicate candidates + reversible merge decisions
@@ -568,9 +969,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("extraction must be an object")
             self._send_json(analyze(extraction), 200)
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:
-            self._send_json({"error": f"analysis failed: {exc}"}, 500)
+            self._send_json({"error": "analysis failed"}, 500)
 
     def _handle_claim_duplicates(self, scheme: str, claim_id: str) -> None:
         """POST /api/claims/<scheme>/<id>/duplicates — record a review action.
@@ -734,17 +1135,113 @@ class Handler(BaseHTTPRequestHandler):
                 "decisions": [d.to_dict() for d in claim.duplicate_decisions],
             }, 200)
         except FileNotFoundError as exc:
-            self._send_json({"error": f"claim not found: {exc}"}, 404)
+            self._send_json({"error": "claim not found"}, 404)
         except ClaimCipherError as exc:
-            self._send_json({"error": str(exc)}, 500)
+            self._send_json({"error": "internal error"}, 500)
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:
-            self._send_json({"error": f"duplicate action failed: {exc}"}, 500)
+            self._send_json({"error": "duplicate action failed"}, 500)
 
     # ------------------------------------------------------------------
     # Phase 5 — CGHS rate matching (procedure-only ward calculation)
     # ------------------------------------------------------------------
+    def _handle_bill_preview(self, as_pdf: bool) -> None:
+        """POST /api/bill/preview → canonical Final Bill JSON;
+        POST /api/bill/pdf → compact Final Bill PDF bytes.
+
+        Both use the exact same ``app.bill.build_final_bill`` Decimal engine
+        and strict quantity validation. Never computes rates in the browser.
+        """
+        import json as _json
+        from .bill import build_final_bill
+        from .billpdf import render_bill_pdf
+        from .state_store import load_settings
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 5_000_000:
+                raise ValueError("missing or oversized body")
+            payload = _json.loads(self.rfile.read(length).decode("utf-8"))
+            bill = build_final_bill(
+                payload, self.ctx.cghs_catalogue, self.ctx.railway_catalogue)
+            if as_pdf:
+                try:
+                    pdf = render_bill_pdf(
+                        bill, payload.get("patient") or {}, load_settings())
+                except Exception as exc:
+                    self._send_json({"error": "PDF failed"}, 500)
+                    return
+                self._send_file_bytes(pdf, "application/pdf", "Final-Bill.pdf")
+                return
+            self._send_json(bill, 200)
+        except (ValueError, TypeError, _json.JSONDecodeError) as exc:
+            self._send_json({"error": _safe_error(exc), "status": "quantity_invalid"
+                             if "quantity" in str(exc).lower() else "invalid"},
+                            400)
+        except Exception as exc:
+            self._send_json({"error": "bill preview failed"}, 500)
+
+    def _handle_rates_quote(self) -> None:
+        """POST /api/rates/quote — one-line stateless rate lookup.
+
+        Body: {"code": str, "qty": str|int|float, "ward": general|semi|private,
+               "scheme": cghs|railway}. Returns the exact Decimal rate from
+        the selected ward's master workbook and exact rate × validated qty.
+        No arithmetic is performed in the browser. Railway is isolated:
+        quoting without a verified Railway catalogue is refused (400).
+        """
+        from .qty import QuantityValidationError, parse_payable_qty
+        from .rates import calculate_procedure_rate
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 100_000:
+                raise ValueError("missing or oversized body")
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+            scheme = body.get("scheme") or "cghs"
+            if scheme not in ("cghs", "railway"):
+                raise ValueError(f"unknown scheme: {scheme!r}")
+            if scheme == "railway":
+                self._send_json({
+                    "error": ("Railway rate catalogue pending verification — "
+                              "calculations are disabled; no CGHS fallback."),
+                    "status": "pending_catalogue",
+                }, 400)
+                return
+            qty = parse_payable_qty(body.get("qty"))
+            code = str(body.get("code") or "").strip()
+            ward = str(body.get("ward") or "semi").strip().lower()
+            if ward not in ("general", "semi", "private"):
+                raise ValueError(f"unknown ward: {ward!r}")
+            if not code:
+                raise ValueError("missing procedure code")
+            try:
+                rec = self.ctx.cghs_catalogue.get(code)
+            except KeyError:
+                self._send_json({
+                    "status": "rate_unavailable", "code": code,
+                    "ward": ward, "calculated_amount": None,
+                    "note": ("approved CGHS code is not present in the "
+                             "2,594-record master catalogue — no rate assigned"),
+                }, 200)
+                return
+            quote = calculate_procedure_rate(
+                rec, ward=ward, category="Procedure", qty=qty,
+                approved_mapping=True,
+                billed_amount=body.get("billed_amount"))
+            quote["code"] = code
+            quote["description"] = rec.description
+            quote["qty"] = str(qty)
+            self._send_json(quote, 200)
+        except QuantityValidationError as exc:
+            self._send_json({"error": _safe_error(exc), "status": "quantity_invalid",
+                             "calculated_amount": None}, 400)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_json({"error": _safe_error(exc), "status": "invalid"}, 400)
+        except Exception as exc:
+            self._send_json({"error": "rate quote failed"}, 500)
+
     def _handle_rates_match(self) -> None:
         """POST /api/rates/match — stateless classification + matching.
 
@@ -752,12 +1249,13 @@ class Handler(BaseHTTPRequestHandler):
         cghs), "ward": general|semi|private (default semi),
         "rate_mappings": [ ... ] (optional, from a saved claim)}.
 
-        Never stores, never approves, never computes a production rate —
-        the Semi-Private base-rate column is unconfirmed, so responses
-        carry reference rates only with production_enabled=false.
-        Railway requests return its pending status with zero CGHS data.
+        Never stores and never approves a mapping. CGHS responses compute
+        procedure rates directly from the selected ward's master workbook
+        rate (no multipliers); non-numeric master cells are flagged for
+        manual review. Railway requests return its pending status (or match
+        only the user-imported Railway catalogue) with zero CGHS data.
         """
-        from .rates import WARD_MULTIPLIERS, match_extraction
+        from .rates import WARD_RATE_COLUMNS, match_extraction
         try:
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0 or length > 5_000_000:
@@ -777,7 +1275,6 @@ class Handler(BaseHTTPRequestHandler):
                         "stats": {},
                         "classification_stats": {},
                         "coverage": {},
-                        "base_rate_column": None,
                         "production_enabled": False,
                         "rate_columns": [],
                         "note": "Railway rate matching pending — catalogue "
@@ -789,7 +1286,7 @@ class Handler(BaseHTTPRequestHandler):
                 # catalogue only. Production stays disabled (no confirmed
                 # base-rate structure).
                 ward = payload.get("ward") or "semi"
-                if ward not in WARD_MULTIPLIERS:
+                if ward not in WARD_RATE_COLUMNS:
                     raise ValueError(f"unknown ward: {ward!r}")
                 extraction = payload.get("extraction")
                 if not isinstance(extraction, dict):
@@ -812,7 +1309,7 @@ class Handler(BaseHTTPRequestHandler):
             if scheme != "cghs":
                 raise ValueError(f"unknown scheme: {scheme!r}")
             ward = payload.get("ward") or "semi"
-            if ward not in WARD_MULTIPLIERS:
+            if ward not in WARD_RATE_COLUMNS:
                 raise ValueError(f"unknown ward: {ward!r}")
             extraction = payload.get("extraction")
             if not isinstance(extraction, dict):
@@ -824,9 +1321,9 @@ class Handler(BaseHTTPRequestHandler):
                 extraction, self.ctx.cghs_catalogue,
                 rate_mappings=mappings, ward=ward), 200)
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:
-            self._send_json({"error": f"rate match failed: {exc}"}, 500)
+            self._send_json({"error": "rate match failed"}, 500)
 
     def _handle_claim_rates(self, scheme: str, claim_id: str) -> None:
         """POST /api/claims/<scheme>/<id>/rates — record a manual mapping
@@ -838,8 +1335,8 @@ class Handler(BaseHTTPRequestHandler):
         must be among the deterministic match candidates. via="crosswalk"
         records an explicit workbench decision against ANY catalogue
         record and REQUIRES a non-empty reason — still a human action,
-        never automatic. No rate is calculated while the base-rate column
-        is unconfirmed.
+        never automatic. CGHS rates come directly from the ward master
+        workbooks (no multipliers).
         """
         from .rates import match_extraction
         from .models import _now_iso
@@ -992,7 +1489,7 @@ class Handler(BaseHTTPRequestHandler):
                 entry = _base_entry("approved")
                 entry["catalogue_code"] = code
                 entry["catalogue_description"] = record.description
-                # Phase 7: CGHS records keep the three printed columns;
+                # CGHS records keep the three ward master columns;
                 # Railway records keep their ORIGINAL imported headers and
                 # cell text — never renamed to CGHS column names.
                 from .rates import _rates_of
@@ -1056,19 +1553,18 @@ class Handler(BaseHTTPRequestHandler):
                 "claim_id": claim.claim_id,
                 "action": action,
                 "via": via,
-                "base_rate_column": None,
-                "production_enabled": False,
+                "production_enabled": True,
                 "rate_mappings": claim.rate_mappings,
                 "item": target,
             }, 200)
         except FileNotFoundError as exc:
-            self._send_json({"error": f"claim not found: {exc}"}, 404)
+            self._send_json({"error": "claim not found"}, 404)
         except ClaimCipherError as exc:
-            self._send_json({"error": str(exc)}, 500)
+            self._send_json({"error": "internal error"}, 500)
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:
-            self._send_json({"error": f"rate action failed: {exc}"}, 500)
+            self._send_json({"error": "rate action failed"}, 500)
 
     # ------------------------------------------------------------------
     # Phase 7 — Railway rate catalogue import / export (independent)
@@ -1082,7 +1578,6 @@ class Handler(BaseHTTPRequestHandler):
         (default) validates and reports without storing; commit imports
         only clean rows — duplicates and conflicts are reported and
         skipped, never auto-resolved, and the base-rate structure is
-        never assumed (base_rate_column stays None).
         """
         from .models import _now_iso
         from .railway_rates import (apply_import, parse_railway_csv,
@@ -1132,10 +1627,10 @@ class Handler(BaseHTTPRequestHandler):
             }, 200)
         except (ValueError, TypeError, json.JSONDecodeError,
                 RateCatalogueError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:
             self._send_json(
-                {"error": f"railway catalogue import failed: {exc}"}, 500)
+                {"error": "railway catalogue import failed"}, 500)
 
     def _handle_railway_catalogue_export(self) -> None:
         """POST /api/catalogue/railway/export — export the validated,
@@ -1157,14 +1652,14 @@ class Handler(BaseHTTPRequestHandler):
                 "catalogue": self.ctx.railway_catalogue.status,
             }, 200)
         except (ValueError, RateCatalogueError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:
             self._send_json(
-                {"error": f"railway catalogue export failed: {exc}"}, 500)
+                {"error": "railway catalogue export failed"}, 500)
 
     def _handle_crosswalk_search(self) -> None:
         """POST /api/crosswalk/search — stateless search across the
-        1,998 CGHS catalogue records (code / description / speciality).
+        2,594 CGHS master catalogue records (code / description / speciality).
         Returns all three rate columns per record. Search never stores,
         never approves, never maps anything."""
         from .rates import search_catalogue
@@ -1181,9 +1676,9 @@ class Handler(BaseHTTPRequestHandler):
                 speciality=body.get("speciality") or None,
                 limit=body.get("limit", 25)), 200)
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:
-            self._send_json({"error": f"crosswalk search failed: {exc}"}, 500)
+            self._send_json({"error": "crosswalk search failed"}, 500)
 
     def _handle_crosswalk_import(self, scheme: str, claim_id: str) -> None:
         """POST /api/claims/<scheme>/<id>/crosswalk/import — two-step CSV
@@ -1232,8 +1727,7 @@ class Handler(BaseHTTPRequestHandler):
                     "preview": preview,
                     "note": "preview only — nothing stored; imported rows "
                             "are never approved automatically",
-                    "base_rate_column": None,
-                    "production_enabled": False,
+                    "production_enabled": True,
                 }, 200)
                 return
             result = apply_import_rows(
@@ -1253,20 +1747,19 @@ class Handler(BaseHTTPRequestHandler):
                 "skipped": result["skipped"],
                 "rate_mappings": claim.rate_mappings,
                 "crosswalk_imports": claim.crosswalk_imports,
-                "base_rate_column": None,
-                "production_enabled": False,
+                "production_enabled": True,
                 "note": "imported rows are status=pending — explicit "
                         "approval still required in the workbench",
             }, 200)
         except FileNotFoundError as exc:
-            self._send_json({"error": f"claim not found: {exc}"}, 404)
+            self._send_json({"error": "claim not found"}, 404)
         except ClaimCipherError as exc:
-            self._send_json({"error": str(exc)}, 500)
+            self._send_json({"error": "internal error"}, 500)
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:
             self._send_json(
-                {"error": f"crosswalk import failed: {exc}"}, 500)
+                {"error": "crosswalk import failed"}, 500)
 
     def _handle_crosswalk_export(self, scheme: str, claim_id: str) -> None:
         """POST /api/claims/<scheme>/<id>/crosswalk/export — CSV export
@@ -1298,18 +1791,69 @@ class Handler(BaseHTTPRequestHandler):
                 "rows": n,
                 "status_filter": status_filter,
                 "filename": f"{claim_id}_crosswalk_{status_filter}.csv",
-                "base_rate_column": None,
-                "production_enabled": False,
+                "production_enabled": True,
             }, 200)
         except FileNotFoundError as exc:
-            self._send_json({"error": f"claim not found: {exc}"}, 404)
+            self._send_json({"error": "claim not found"}, 404)
         except ClaimCipherError as exc:
-            self._send_json({"error": str(exc)}, 500)
+            self._send_json({"error": "internal error"}, 500)
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:
             self._send_json(
-                {"error": f"crosswalk export failed: {exc}"}, 500)
+                {"error": "crosswalk export failed"}, 500)
+
+    def _extract_from_payload(self, payload: dict):
+        """Shared in-memory PDF extraction from a base64 upload payload.
+
+        PDF bytes stay in memory; the original upload is never written to
+        disk or altered. Returns (ExtractionResult, filename, scheme).
+        """
+        import base64
+        import io
+        if not isinstance(payload, dict):
+            raise ValueError("body must be a JSON object")
+        data = payload.get("data")
+        if not isinstance(data, str) or not data:
+            raise ValueError("missing 'data' (base64 PDF)")
+        scheme = payload.get("scheme") or "cghs"
+        if scheme not in ("cghs", "railway"):
+            raise ValueError(f"unknown scheme: {scheme!r}")
+        filename = str(payload.get("filename") or "upload.pdf")
+        if not filename.lower().endswith(".pdf"):
+            raise ValueError("only PDF uploads are supported")
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except Exception as exc:
+            raise ValueError(f"invalid base64 PDF data: {exc}") from exc
+        if len(raw) > 5_000_000:
+            raise ValueError("PDF exceeds the 5 MB limit")
+            if not raw.startswith(b"%PDF"):
+                raise ValueError("decoded file is not a PDF")
+            if len(raw) < 1024 or b"%%EOF" not in raw[-2048:]:
+                raise ValueError("PDF is truncated, unreadable or has no valid EOF marker")
+        from .extraction import extract_bill
+        result = extract_bill(io.BytesIO(raw), scheme=scheme, filename=filename)
+        if result.to_dict()["source"]["pages"] < 1:
+            raise ValueError("PDF has no readable pages")
+        return result, filename, scheme
+
+    def _read_extract_body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > 7_000_000:
+            # Drain a bounded portion of the oversized request body so the
+            # client receives a clean HTTP 400 instead of a broken pipe.
+            remaining = min(max(length, 0), 8_000_000)
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+            raise ValueError("missing or oversized body (base64 PDF must be under 5 MB)")
+        payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("body must be a JSON object")
+        return payload
 
     def _handle_extract(self) -> None:
         """POST /api/extract — run Phase 2 extraction on an uploaded PDF.
@@ -1319,46 +1863,108 @@ class Handler(BaseHTTPRequestHandler):
         never written to disk; the response is the full evidenced
         ExtractionResult.
         """
-        import base64
-        import io
-
         try:
-            length = int(self.headers.get("Content-Length") or 0)
-            if length <= 0 or length > 7_000_000:
-                raise ValueError("missing or oversized body (base64 PDF must be under 5 MB)")
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            if not isinstance(payload, dict):
-                raise ValueError("body must be a JSON object")
-            data = payload.get("data")
-            if not isinstance(data, str) or not data:
-                raise ValueError("missing 'data' (base64 PDF)")
-            scheme = payload.get("scheme") or "cghs"
-            if scheme not in ("cghs", "railway"):
-                raise ValueError(f"unknown scheme: {scheme!r}")
-            filename = str(payload.get("filename") or "upload.pdf")
-            if not filename.lower().endswith(".pdf"):
-                raise ValueError("only PDF uploads are supported")
-            try:
-                raw = base64.b64decode(data, validate=True)
-            except Exception as exc:
-                raise ValueError(f"invalid base64 PDF data: {exc}") from exc
-            if len(raw) > 5_000_000:
-                raise ValueError("PDF exceeds the 5 MB limit")
-            if not raw.startswith(b"%PDF"):
-                raise ValueError("decoded file is not a PDF")
-
-            from .extraction import extract_bill
-
-            # In-memory extraction: no temporary file, nothing persisted.
-            result = extract_bill(io.BytesIO(raw), scheme=scheme,
-                                  filename=filename)
+            result, filename, _ = self._extract_from_payload(
+                self._read_extract_body())
             out = result.to_dict()
-            out["source"]["filename"] = filename  # keep the client's name
+            out["source"]["filename"] = filename
             self._send_json(out, 200)
-        except (ValueError, json.JSONDecodeError) as exc:
-            self._send_json({"error": str(exc)}, 400)
+        except (ValueError, json.JSONDecodeError, pdf_errors,
+                OSError, EOFError) as exc:
+            self._send_json({"error": _safe_error(exc)}, 400)
         except Exception as exc:  # honest failure, never a fake success
-            self._send_json({"error": f"extraction failed: {exc}"}, 500)
+            self._send_json({"error": "extraction failed"}, 500)
+
+    def _handle_extract_review(self) -> None:
+        """POST /api/extract/review — evidenced Phase 3 review payload.
+
+        Reuses ``/api/extract`` in-memory extraction, then adds Phase 3
+        patient fields, section classification and conservative CGHS
+        candidates. NEVER loads anything into the active bill.
+        """
+        from .extraction.review import build_review
+        try:
+            result, filename, scheme = self._extract_from_payload(
+                self._read_extract_body())
+            cat = (self.ctx.railway_catalogue if scheme == "railway"
+                   else self.ctx.cghs_catalogue)
+            review = build_review(result, cat, scheme)
+            review["extraction"]["source"]["filename"] = filename
+            review["source_file"] = filename
+            self._send_json(review, 200)
+        except (ValueError, json.JSONDecodeError, pdf_errors,
+                OSError, EOFError) as exc:
+            self._send_json({"error": _safe_error(exc)}, 400)
+        except Exception as exc:
+            self._send_json({"error": "extraction review failed"}, 500)
+
+    def _handle_extraction_confirm(self) -> None:
+        """POST /api/extraction/confirm — explicit reviewer confirmation gate.
+
+        Re-extracts from the SAME original PDF bytes (client cannot fabricate
+        source values), verifies the SHA-256 matches the reviewed upload, and
+        transfers only reviewer-approved rows exact selected-ward master rate ×
+        explicitly entered quantity. Refuses unconfirmed requests.
+        """
+        from .extraction.review import build_review, confirm_review
+        try:
+            payload = self._read_extract_body()
+            if not payload.get("confirmed"):
+                raise ValueError(
+                    "Extraction must be explicitly confirmed by the reviewer "
+                    "before anything is loaded into the bill")
+            result, _filename, scheme = self._extract_from_payload(payload)
+            expected_sha = payload.get("source_sha256")
+            if not isinstance(expected_sha, str) or not expected_sha.strip():
+                raise ValueError(
+                    "Missing source_sha256 — review must be bound to the exact "
+                    "uploaded PDF before confirmation")
+            if expected_sha != result.sha256:
+                raise ValueError(
+                    "Uploaded PDF SHA-256 changed since review — re-review required")
+            cat = (self.ctx.railway_catalogue if scheme == "railway"
+                   else self.ctx.cghs_catalogue)
+            review = build_review(result, cat, scheme)
+            if "corrections" in payload and isinstance(payload["corrections"], list):
+                review["corrections"] = payload["corrections"]
+            if "patient_corrections" in payload and isinstance(payload["patient_corrections"], list):
+                review["patient_corrections"] = payload["patient_corrections"]
+            out = confirm_review(
+                review, payload.get("selections") or [],
+                scheme=scheme,
+                ward=str(payload.get("ward_category") or "semi"),
+                catalogue=cat,
+                confirmed=True)
+            # Transfer ONLY after successful explicit confirmation. The
+            # workspace dict is the reviewer's live in-memory session state
+            # (never written from handlers; no unreviewed data is loaded).
+            workspace = getattr(self.ctx, "workspace", None)
+            if isinstance(workspace, dict):
+                data = workspace.setdefault(scheme, {})
+                bill = out["bill"]
+                data["code_rows"] = out["code_rows"]
+                data["manual_items"] = out["manual_items"]
+                data["reconciliation"] = bill.get("reconciliation") or []
+                data["corrections"] = out["corrections"]
+                data["extraction"] = review["extraction"]
+                data["extraction_review"] = review
+                data["bill"] = bill
+                data["last_transfer"] = {
+                    "at": out["confirmation_at"],
+                    "source_sha256": out["source_sha256"],
+                    "code_row_count": len(out["code_rows"]),
+                    "annexure_item_count": len(out["manual_items"]),
+                    "unmapped_count": len(out["unmapped_items"]),
+                }
+            out["loaded_into_active_bill"] = True
+            self._send_json(out, 200)
+        except (ValueError, json.JSONDecodeError, pdf_errors,
+                OSError, EOFError) as exc:
+            self._send_json({"error": _safe_error(exc),
+                             "confirmation_required": True}, 400)
+        except Exception as exc:
+            self._send_json({"error": "extraction confirmation failed"},
+                            500)
 
 
 def make_handler(ctx: AppContext):
@@ -1366,9 +1972,10 @@ def make_handler(ctx: AppContext):
 
 
 def create_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
-                  ctx: AppContext | None = None) -> ThreadingHTTPServer:
+                  ctx: AppContext | None = None,
+                  auth: OwnerAuth | None = None) -> ThreadingHTTPServer:
     """Create (but do not start) the server — used by tests and __main__."""
-    ctx = ctx or AppContext()
+    ctx = ctx or AppContext(auth=auth)
     server = ThreadingHTTPServer((host, port), make_handler(ctx))
     server.ctx = ctx  # expose shared state (used by main() and diagnostics)
     return server
@@ -1380,19 +1987,65 @@ def _startup_message(server) -> str:
     return f"GovClaim Studio — http://{host}:{port}/ (local only)"
 
 
+def _configure_frozen_logging() -> None:
+    """Write startup/runtime diagnostics to %LOCALAPPDATA%\\GovClaimStudio\\logs.
+
+    Development behaviour (console logging) is unchanged; only frozen
+    Windows builds get an on-disk log file for support.
+    """
+    from .paths import is_frozen, user_data_dir
+    if not is_frozen():
+        return
+    try:
+        log_dir = user_data_dir() / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        path = log_dir / "server.log"
+        if path.is_file() and path.stat().st_size > 1_000_000:
+            path.replace(log_dir / "server.log.old")
+        root = logging.getLogger()
+        root.setLevel(logging.INFO)
+        handler = logging.FileHandler(path, encoding="utf-8", errors="replace")
+        handler.setFormatter(logging.Formatter(
+            "%(asctime)s [server] %(levelname)s %(message)s"))
+        root.addHandler(handler)
+        logging.info("frozen server starting (pid=%s)", os.getpid())
+    except Exception as exc:
+        print(f"  Warning: could not initialise diagnostic log: {exc}")
+
+
+def _wait_until_ready(server, timeout: float = 20.0) -> bool:
+    """Poll the local health endpoint before announcing readiness."""
+    host, port = server.server_address[:2]
+    url = f"http://{host}:{port}/api/health"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if server.ctx.shutdown_event.is_set():
+            return False
+        try:
+            with urllib.request.urlopen(url, timeout=1.0) as resp:
+                if resp.status == 200 and json.loads(
+                        resp.read().decode("utf-8", "replace")).get("status") == "ok":
+                    return True
+        except Exception:
+            pass
+        time.sleep(0.2)
+    return False
+
+
 def _open_browser(url: str) -> None:
-    """Best-effort default-browser open for the packaged Windows EXE.
+    """Best-effort default-browser open AFTER the server is ready.
 
     Never fatal: headless or locked-down machines get a clear manual
-    instruction instead of a crash (Phase 10 requirement: show a clear
-    startup or error message).
+    instruction instead of a crash.
     """
     import webbrowser
     try:
         if webbrowser.open(url):
+            logging.info("default browser opened: %s", url)
             return
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.info("default browser open raised: %s", exc)
+    logging.info("browser did not open automatically; URL is %s", url)
     print(f"  Could not open a browser automatically — open {url} manually.")
 
 
@@ -1400,19 +2053,27 @@ def main() -> int:
     """Application entry point (also used by the Windows portable EXE).
 
     Binds DEFAULT_HOST (127.0.0.1) only — never the hospital network.
-    Inside a frozen build: writes a PID file for STOP_GOVCLAIM_STUDIO.bat
-    and opens the default browser (disable with GOVCLAIM_NO_BROWSER=1).
+    Inside a frozen build: writes a PID file for STOP_GOVCLAIM_STUDIO.bat,
+    waits for /api/health readiness before opening the default browser,
+    logs diagnostics to %LOCALAPPDATA%\\GovClaimStudio\\logs, and supports
+    graceful shutdown via POST /api/app/exit (owner + CSRF).
     """
+    _configure_frozen_logging()
     try:
+        from .entry_guard import verify_entrypoint_boundary
+        verify_entrypoint_boundary(DEFAULT_HOST)
         server = create_server()
-    except OSError as exc:
-        in_use = exc.errno in (errno.EADDRINUSE,
-                               getattr(errno, "WSAEADDRINUSE", 10048))
+    except (OSError, RuntimeError) as exc:
+        logging.exception("startup failed")
+        in_use = getattr(exc, "errno", None) in (
+            errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", 10048))
         if in_use:
             print("ERROR: port already in use — GovClaim Studio may "
                   "already be running.")
             print("       Stop it with STOP_GOVCLAIM_STUDIO.bat, then "
                   "start again.")
+        elif isinstance(exc, RuntimeError):
+            print(f"ERROR: entrypoint boundary check failed: {exc}")
         else:
             print(f"ERROR: could not start the local server: {exc}")
         return 1
@@ -1420,8 +2081,13 @@ def main() -> int:
     url = f"http://{server.server_address[0]}:{server.server_address[1]}/"
     print(_startup_message(server))
     print(f"  CGHS catalogue : {server.ctx.cghs_catalogue.status['count']} records "
-          f"(base column pending confirmation)")
+          f"(direct ward master rates from 3 workbooks, no multipliers)")
     print(f"  Railway rates  : {server.ctx.railway_catalogue.status['status']}")
+    if server.ctx.auth.generated_passphrase:
+        print(f"  OWNER passphrase (ephemeral, local console only): "
+              f"{server.ctx.auth.generated_passphrase}")
+    else:
+        print("  OWNER passphrase : supplied via GOVCLAIM_OWNER_PASSPHRASE")
 
     from .paths import is_frozen, pid_file_path
     pid_path = None
@@ -1430,25 +2096,40 @@ def main() -> int:
             pid_path = pid_file_path()
             pid_path.parent.mkdir(parents=True, exist_ok=True)
             pid_path.write_text(str(os.getpid()), encoding="ascii")
+            logging.info("PID file written: %s", pid_path)
         except OSError as exc:
             pid_path = None
             print(f"  Warning: could not write PID file ({exc}) — "
                   "STOP_GOVCLAIM_STUDIO.bat will fall back to the "
                   "image name.")
-        if not os.environ.get("GOVCLAIM_NO_BROWSER"):
-            _open_browser(url)
 
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
     try:
-        server.serve_forever()
+        if not _wait_until_ready(server):
+            logging.error("server did not become ready")
+            print("ERROR: server did not become ready — see diagnostic log.")
+            return 1
+        logging.info("server ready at %s", url)
+        if is_frozen() and not os.environ.get("GOVCLAIM_NO_BROWSER"):
+            _open_browser(url)
+        # Wait for graceful shutdown request (or Ctrl+C in development).
+        while not server.ctx.shutdown_event.is_set():
+            time.sleep(0.25)
+        logging.info("shutdown event received")
     except KeyboardInterrupt:
         print("\nstopping")
+        logging.info("keyboard interrupt — stopping")
     finally:
+        server.shutdown()
+        thread.join(timeout=5)
         server.server_close()
         if pid_path is not None:
             try:
                 pid_path.unlink()
             except OSError:
                 pass
+        logging.info("server stopped")
     return 0
 
 

@@ -1,10 +1,10 @@
-"""Phase 5 — CGHS rate matching and procedure-only ward calculation.
+"""CGHS rate matching and procedure-only direct ward master-rate calculation.
 
 All synthetic edge cases; no patient data, no identifying information.
-The 1,998-record catalogue is public CGHS reference data.
+The 2,594-record master catalogue comes from the three ward XLSX workbooks.
 
-Mandated scenario coverage (Phase 5 brief §8):
-  1  all 1,998 records preserved        -> test_all_1998_records_preserved
+Scenario coverage:
+  1  all 2,594 master records preserved -> test_all_2594_records_preserved
   2  exact CGHS code match              -> test_exact_code_match
   3  verified exact description match   -> test_exact_description_match
      normalized description match       -> test_normalized_description_match
@@ -12,10 +12,10 @@ Mandated scenario coverage (Phase 5 brief §8):
   5  unmatched procedure gets no rate   -> test_unmatched_gets_no_rate
      no rate without approved mapping   -> test_no_rate_without_mapping
   6  conflicting matches flagged        -> test_conflicting_matches_flagged
-  7  all three rate columns preserved   -> test_three_rate_columns_preserved
-  8  x1.10 / x1.00 / x1.15 ward math    -> test_ward_multipliers_exact
-  9  non-procedures never multiplied    -> test_non_procedure_never_multiplied
- 10  unconfirmed column blocks prod     -> test_unconfirmed_column_blocks_production
+  7  all three ward master columns kept -> test_three_rate_columns_preserved
+  8  direct ward master rates (no math) -> test_ward_master_rates_exact
+  9  non-procedures never rated         -> test_non_procedure_never_rated
+ 10  non-numeric master cells review    -> test_non_numeric_master_requires_review
  11  approval history survives reopen   -> test_approval_history_survives_reopen
  12  originals (hospital/portal) intact -> test_originals_unchanged
  13  CGHS/Railway isolation             -> test_cghs_railway_isolation
@@ -32,13 +32,14 @@ import urllib.request
 
 import pytest
 
-from app.catalogue import (CGHSRateCatalogue, RATE_COLUMNS,
+from app.catalogue import (CGHSRateCatalogue, RATE_COLUMNS, WARD_TO_COLUMN,
                            RailwayRateCatalogue)
-from app.rates import (BASE_RATE_COLUMN, WARD_MULTIPLIERS,
+from app.rates import (WARD_RATE_COLUMNS,
                        calculate_procedure_rate, classify_item,
                        match_extraction, validate_rate_mappings)
 from app.server import AppContext, create_server
 from app.storage import ClaimStore
+from tests.auth_helper import auth_headers, make_test_auth, make_test_context, make_test_server
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 CGHS_JSON = REPO_ROOT / "data" / "catalogue" / "cghs_rates.json"
@@ -48,7 +49,7 @@ CGHS_JSON = REPO_ROOT / "data" / "catalogue" / "cghs_rates.json"
 @pytest.fixture(scope="module")
 def server_ctx(tmp_path_factory):
     base = tmp_path_factory.mktemp("p5-store")
-    ctx = AppContext()
+    ctx = make_test_context()
     ctx.store = ClaimStore(base_dir=base)
     srv = create_server(port=0, ctx=ctx)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -64,7 +65,7 @@ def client(server_ctx):
     def _post(path, obj, timeout=60):
         req = urllib.request.Request(
             base + path, data=json.dumps(obj).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
+            headers={"Content-Type": "application/json", **auth_headers(base)}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status, json.loads(r.read())
@@ -72,7 +73,7 @@ def client(server_ctx):
             return e.code, json.loads(e.read())
 
     def _get(path, timeout=60):
-        with urllib.request.urlopen(base + path, timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request(base + path, headers=auth_headers(base)), timeout=timeout) as r:
             return json.loads(r.read())
 
     _post.get = _get
@@ -111,34 +112,33 @@ def _proc(dept, desc, **kw):
 # ===========================================================================
 # 1 — catalogue preservation
 # ===========================================================================
-def test_all_1998_records_preserved(catalogue):
+def test_all_2594_records_preserved(catalogue):
     payload = json.loads(CGHS_JSON.read_text(encoding="utf-8"))
     assert payload["scheme"] == "cghs"
-    assert payload["record_count"] == 1998
-    assert len(payload["records"]) == 1998
-    assert payload["base_rate_column"] is None
-    assert payload["ward_multiplier_applied"] is False
+    assert payload["record_count"] == 2594
+    assert len(payload["records"]) == 2594
+    assert "base_rate_column" not in payload
+    assert "ward_multiplier_applied" not in payload
+    assert payload["rate_source"] == "direct_master_ward_rates"
     assert tuple(payload["rate_columns"]) == RATE_COLUMNS
 
-    # every record keeps code, description, all three raw rates,
-    # speciality and provenance — untouched
+    # every record keeps code, description, all three ward raw rates,
+    # speciality and workbook provenance — untouched
     for rec in payload["records"]:
         assert rec["code"] and rec["description"]
-        for col in ("rate_non_nabh", "rate_nabh", "rate_super_speciality"):
-            assert f"{col}_raw" in rec
-        assert rec["speciality"]
-        assert rec["source_file"] and rec["source_page"]
+        for col in RATE_COLUMNS:
+            assert f"{col}_raw" in rec and f"{col}_status" in rec
+        assert rec["speciality"] and rec["tier"] and rec["facility"]
+        assert rec["source_file"] and rec["source_rows"]
 
-    assert len(catalogue) == 1998
-    assert catalogue.base_rate_column is None
-    assert catalogue.status["count"] == 1998
-    assert catalogue.status["base_rate_column"] is None
-    # catalogue object serves the SAME raw values as the file
+    assert len(catalogue) == 2594
+    assert not hasattr(catalogue, "base_rate_column")
+    assert catalogue.status["count"] == 2594
+    assert "base_rate_column" not in catalogue.status
     r = catalogue.get("CN001")
     j = next(x for x in payload["records"] if x["code"] == "CN001")
-    assert r.rate_non_nabh_raw == j["rate_non_nabh_raw"]
-    assert r.rate_nabh_raw == j["rate_nabh_raw"]
-    assert r.rate_super_speciality_raw == j["rate_super_speciality_raw"]
+    for col in RATE_COLUMNS:
+        assert getattr(r, f"{col}_raw") == j[f"{col}_raw"]
 
 
 # ===========================================================================
@@ -193,7 +193,7 @@ def test_fuzzy_stays_candidate(catalogue):
     # a candidate alone never yields a rate
     assert it["calculation"]["status"] == "mapping_required"
     assert it["calculation"]["reference_rates"] is None
-    assert it["calculation"]["ward_adjusted_rate"] is None
+    assert it["calculation"]["ward_rate"] is None
     assert a["stats"]["candidate_similarity"] == 1
 
 
@@ -207,7 +207,7 @@ def test_unmatched_gets_no_rate(catalogue):
     assert any("unmatched" in w for w in it["match"]["warnings"])
     assert it["calculation"]["status"] == "mapping_required"
     assert it["calculation"]["reference_rates"] is None
-    assert it["calculation"]["ward_adjusted_rate"] is None
+    assert it["calculation"]["ward_rate"] is None
     assert a["stats"]["unmatched"] == 1
 
 
@@ -243,57 +243,56 @@ def test_three_rate_columns_preserved(catalogue):
     ext = _synth(_proc("Non Invasive Procedure", "Ryles Tube Insertion"))
     it = match_extraction(ext, catalogue)["items"][0]
     rates = it["match"]["candidates"][0]["rates"]
-    assert set(rates) == {"rate_non_nabh", "rate_nabh",
-                          "rate_super_speciality"}
-    assert rates["rate_non_nabh"] == rec.rate_non_nabh_raw == "689"
-    assert rates["rate_nabh"] == rec.rate_nabh_raw == "810"
-    assert rates["rate_super_speciality"] == rec.rate_super_speciality_raw \
-        == "810"
+    assert set(rates) == set(RATE_COLUMNS)
+    assert rates["rate_general"] == rec.rate_general_raw == "810.00"
+    assert rates["rate_semi_private"] == rec.rate_semi_private_raw == "810.00"
+    assert rates["rate_private"] == rec.rate_private_raw == "810.00"
 
 
 # ===========================================================================
-# 8/9/10 — ward multipliers (procedure-only) and production gating
+# 8/9/10 — direct ward master rates (NO multipliers) and review gating
 # ===========================================================================
-def _calc(ward, *, column="rate_non_nabh", qty="2.00", billed="700.00",
+def _calc(ward, *, code="CN001", qty="2.00", billed="700.00",
           category="Procedure"):
     return calculate_procedure_rate(
-        CGHSRateCatalogue.load().get("CN001"),  # 350/350/350
+        CGHSRateCatalogue.load().get(code),
         ward=ward, category=category, qty=qty, billed_amount=billed,
-        approved_mapping=True, base_rate_column=column)
+        approved_mapping=True)
 
 
-def test_ward_multipliers_exact():
-    """General x1.10 / Semi-Private x1.00 / Private x1.15 on the selected
-    procedure base rate, integer-paise exact."""
-    g = _calc("general")
+def test_ward_master_rates_exact():
+    """Direct master workbook rates for DP083 (17100/18000/18900),
+    integer-paise exact, with NO multiplier."""
+    g = _calc("general", code="DP083", billed="34200.00")
     assert g["status"] == "calculated"
-    assert g["ward_multiplier"] == "1.10"
-    assert g["base_rate"] == "350.00"
-    assert g["ward_adjusted_rate"] == "385.00"
-    assert g["calculated_amount"] == "770.00"      # 385.00 x 2
-    assert g["difference"] == "-70.00"             # 700.00 billed - 770.00
+    assert "ward_multiplier" not in g
+    assert g["ward_rate_column"] == "rate_general"
+    assert g["master_rate_raw"] == "17100.00"
+    assert g["ward_rate"] == "17,100.00"
+    assert g["calculated_amount"] == "34,200.00"
+    assert g["difference"] == "0.00"
 
-    s = _calc("semi")
-    assert s["ward_multiplier"] == "1.00"
-    assert s["ward_adjusted_rate"] == "350.00"
-    assert s["calculated_amount"] == "700.00"
-    assert s["difference"] == "0.00"
+    s = _calc("semi", code="DP083", billed="34200.00")
+    assert s["ward_rate_column"] == "rate_semi_private"
+    assert s["ward_rate"] == "18,000.00"
+    assert s["calculated_amount"] == "36,000.00"
+    assert s["difference"] == "-1,800.00"
 
-    p = _calc("private")
-    assert p["ward_multiplier"] == "1.15"
-    assert p["ward_adjusted_rate"] == "402.50"
-    assert p["calculated_amount"] == "805.00"      # 402.50 x 2
-    assert p["difference"] == "-105.00"            # 700.00 - 805.00
+    p = _calc("private", code="DP083", billed="34200.00")
+    assert p["ward_rate_column"] == "rate_private"
+    assert p["ward_rate"] == "18,900.00"
+    assert p["calculated_amount"] == "37,800.00"
+    assert p["difference"] == "-3,600.00"
 
-    assert set(WARD_MULTIPLIERS) == {"general", "semi", "private"}
-    assert str(WARD_MULTIPLIERS["general"]) == "1.10"
-    assert str(WARD_MULTIPLIERS["semi"]) == "1.00"
-    assert str(WARD_MULTIPLIERS["private"]) == "1.15"
+    assert WARD_RATE_COLUMNS == {k: WARD_TO_COLUMN[k]
+                                 for k in ("general", "semi", "private")}
+    assert set(WARD_RATE_COLUMNS) == {"general", "semi", "private"}
+    import app.rates as rates
+    assert not hasattr(rates, "BASE_RATE_COLUMN")
 
 
-def test_non_procedure_never_multiplied():
-    """Ward multipliers are refused for every non-procedure category —
-    even with an approved mapping and a confirmed column."""
+def test_non_procedure_never_rated():
+    """Direct master rates are refused for every non-procedure category."""
     for category in ("Medicine", "Injection", "IP Pharmacy", "OP Pharmacy",
                      "OT Pharmacy", "Cathlab Consumable", "OT Consumable",
                      "Ward Consumable", "Investigation", "Consultation",
@@ -301,54 +300,54 @@ def test_non_procedure_never_multiplied():
                      "Unclassified / Needs Review"):
         out = _calc("general", category=category)
         assert out["status"] == "not_applicable", category
-        assert out["ward_multiplier"] is None, category
-        assert out["ward_adjusted_rate"] is None, category
+        assert "ward_multiplier" not in out, category
+        assert out["master_rate_raw"] is None, category
+        assert out["ward_rate"] is None, category
         assert out["calculated_amount"] is None, category
         assert "only to identified procedures" in out["note"], category
-    # and the engine default refuses even the procedure category when the
-    # column is unconfirmed (covered next) — no silent fallback multiplier
 
 
-def test_unconfirmed_column_blocks_production(catalogue):
-    """base_rate_column is None in the catalogue, module and API:
-    production calculation stays disabled everywhere."""
-    assert BASE_RATE_COLUMN is None
-    assert catalogue.base_rate_column is None
-    assert catalogue.status["base_rate_column"] is None
-    assert catalogue.status["ward_multiplier_applied"] is False
+def test_non_numeric_master_requires_review(catalogue):
+    """Unlisted / malformed / GST master cells are never silently computed."""
+    assert not hasattr(catalogue, "base_rate_column")
+    assert "base_rate_column" not in catalogue.status
+    assert "ward_multiplier_applied" not in catalogue.status
 
-    # engine default (no explicit column): pending, three reference rates,
-    # NO computed value
-    out = calculate_procedure_rate(
-        catalogue.get("CN001"), ward="general", category="Procedure",
-        qty="2.00", billed_amount="700.00", approved_mapping=True)
-    assert out["status"] == "pending_confirmation"
-    assert out["base_rate_column"] is None
-    assert out["base_rate"] is None
-    assert out["ward_adjusted_rate"] is None
-    assert out["calculated_amount"] is None
-    assert out["reference_rates"] == {
-        "rate_non_nabh": "350", "rate_nabh": "350",
-        "rate_super_speciality": "350"}
-    assert "pending" in out["note"]
-    # (the same disabled state is asserted over HTTP in
-    #  test_api_production_disabled below)
+    for ward, code, status, raw in (
+        ("general", "US003", "unlisted", "Unlisted.00"),
+        ("general", "OG014", "malformed", "23512.5.00"),
+    ):
+        out = calculate_procedure_rate(
+            catalogue.get(code), ward=ward, category="Procedure",
+            qty="2.00", billed_amount="700.00", approved_mapping=True)
+        assert out["status"] == "rate_review_required"
+        assert out["master_rate_raw"] == raw
+        assert out["master_rate_status"] == status
+        assert out["ward_rate"] is None
+        assert out["calculated_amount"] is None
+        assert "manual review" in out["note"]
+    # OG014's Semi-Private master cell IS plain numeric and calculates
+    semi = _calc("semi", code="OG014", qty="1.00", billed="24750.00")
+    assert semi["status"] == "calculated"
+    assert semi["ward_rate"] == "24,750.00"
+    assert semi["calculated_amount"] == "24,750.00"
 
 
-def test_api_production_disabled(client, catalogue):
+def test_api_direct_master_rates(client, catalogue):
     ext = _synth(_proc("Non Invasive Procedure", "Ryles Tube Insertion"))
     status, d = client("/api/rates/match", {"extraction": ext,
                                             "ward": "general"})
     assert status == 200
-    assert d["base_rate_column"] is None
-    assert d["production_enabled"] is False
-    assert d["rate_columns"] == ["rate_non_nabh", "rate_nabh",
-                                 "rate_super_speciality"]
-    assert d["ward_multiplier"] == "1.10"
-    assert "pending" in d["note"].lower() or "confirmed" in d["note"].lower()
+    assert "base_rate_column" not in d
+    assert d["production_enabled"] is True
+    assert d["rate_source"] == "direct_master_ward_rates"
+    assert d["rate_columns"] == list(RATE_COLUMNS)
+    assert d["ward_rate_column"] == "rate_general"
+    assert "ward_multiplier" not in d
+    assert "no multipliers" in d["note"]
     it = d["items"][0]
     assert it["calculation"]["status"] == "mapping_required"
-    assert it["calculation"]["ward_adjusted_rate"] is None
+    assert it["calculation"]["ward_rate"] is None
 
 
 def test_unknown_ward_rejected(client):

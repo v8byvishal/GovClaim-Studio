@@ -3,6 +3,8 @@ __pycache__/
 .pytest_cache/
 data/claims/*
 !data/claims/.gitkeep
+data/revisions/
+data/settings.json
 *.zip
 
 # Patient bill PDFs — private source records, never distributed (Phase 2.1)

@@ -1,4 +1,6 @@
-# GovClaim Studio — Windows build-only dependencies (Phase 10).
-# Runtime dependencies are in requirements.txt (installed first).
--r requirements.txt
+# GovClaim Studio — Windows build-only dependencies.
+# Runtime dependencies are installed separately by build_windows.bat from
+# the root requirements.txt. Do NOT use a nested "-r requirements.txt" here:
+# pip resolves relative includes against THIS file's directory
+# (packaging/windows/), where requirements.txt does not exist.
 pyinstaller>=6.11,<7

@@ -1,16 +1,18 @@
 """Rate catalogue handling — strictly scheme-separated.
 
-CGHS:   loader for the imported 1,998-record Semi-Private catalogue.
-        All three printed rate columns (Non-NABH, NABH, Super Speciality)
-        are preserved. NO base column is selected and NO ward multiplier is
-        applied until the user explicitly confirms the base column.
+CGHS:   read-only loader for the 2,594-record master catalogue imported
+        from the three ward XLSX workbooks (General, Semi-Private, Private).
+        All raw rate strings are preserved verbatim; plain-numeric cells
+        carry a Decimal string and non-numeric cells (Unlisted / GST /
+        malformed) carry ``None`` plus a status requiring manual review.
+        Ward rates are used DIRECTLY — no base column and no ward multiplier.
 Railway: empty store, status "pending_catalogue". CGHS data can never be
         loaded into it.
 """
 from __future__ import annotations
 
 import json
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from .models import RateCatalogueRecord
@@ -26,8 +28,16 @@ CGHS_CATALOGUE_JSON = ROOT / "data" / "catalogue" / "cghs_rates.json"
 from .paths import railway_catalogue_file as _railway_catalogue_file
 RAILWAY_CATALOGUE_JSON = _railway_catalogue_file()
 
-EXPECTED_CGHS_RECORDS = 1998
-RATE_COLUMNS = ("rate_non_nabh", "rate_nabh", "rate_super_speciality")
+EXPECTED_CGHS_RECORDS = 2594
+RATE_COLUMNS = ("rate_general", "rate_semi_private", "rate_private")
+WARD_TO_COLUMN = {
+    "general": "rate_general",
+    "semi": "rate_semi_private",
+    "semi_private": "rate_semi_private",
+    "private": "rate_private",
+}
+RATE_STATUSES = frozenset(
+    {"numeric", "unlisted", "gst_extra", "gst_inclusive", "malformed"})
 
 __all__ = [
     "CGHSRateCatalogue",
@@ -38,6 +48,8 @@ __all__ = [
     "RAILWAY_CATALOGUE_JSON",
     "EXPECTED_CGHS_RECORDS",
     "RATE_COLUMNS",
+    "WARD_TO_COLUMN",
+    "RATE_STATUSES",
 ]
 
 
@@ -46,13 +58,17 @@ class RateCatalogueError(RuntimeError):
 
 
 class CGHSRateCatalogue:
-    """Read-only view over the imported CGHS catalogue records."""
+    """Read-only view over the 2,594-record CGHS master catalogue."""
 
     scheme = "cghs"
 
-    def __init__(self, records: list, source_file: str):
+    def __init__(self, records: list, source_file: str,
+                 source_files: dict | None = None,
+                 imported_at: str | None = None):
         self._records = list(records)
         self.source_file = source_file
+        self.source_files = dict(source_files or {})
+        self.imported_at = imported_at
         self._validate()
 
     @classmethod
@@ -60,11 +76,16 @@ class CGHSRateCatalogue:
         if not path.exists():
             raise RateCatalogueError(
                 f"CGHS catalogue not found: {path}. "
-                "Run tools/import_cghs_catalogue.py first."
+                "Run python tools/import_cghs_catalogue.py first."
             )
         payload = json.loads(path.read_text(encoding="utf-8"))
-        records = [RateCatalogueRecord(scheme="cghs", **row) for row in payload["records"]]
-        return cls(records, payload.get("source_file", ""))
+        if payload.get("scheme") != "cghs":
+            raise RateCatalogueError(
+                "Refusing to load: CGHS catalogue must be marked scheme='cghs'")
+        records = [RateCatalogueRecord(scheme="cghs", **row)
+                   for row in payload["records"]]
+        return cls(records, payload.get("source_file", ""),
+                   payload.get("source_files"), payload.get("imported_at"))
 
     def _validate(self) -> None:
         if len(self._records) != EXPECTED_CGHS_RECORDS:
@@ -77,17 +98,34 @@ class CGHSRateCatalogue:
             raise RateCatalogueError("CGHS catalogue contains duplicate codes")
         srs = [r.sr for r in self._records]
         if srs != list(range(1, EXPECTED_CGHS_RECORDS + 1)):
-            raise RateCatalogueError("CGHS catalogue Sr. No sequence is not 1..1998")
+            raise RateCatalogueError(
+                f"CGHS catalogue Sr. No sequence is not 1..{EXPECTED_CGHS_RECORDS}")
         for r in self._records:
             if not r.code or not r.description or not r.speciality:
                 raise RateCatalogueError(f"record {r.sr} has empty mandatory text")
-            # all three rate columns must be present and numeric
+            if not r.tier or not r.facility:
+                raise RateCatalogueError(
+                    f"record {r.sr} missing tier/facility provenance")
             for col in RATE_COLUMNS:
                 raw = getattr(r, f"{col}_raw")
+                status = getattr(r, f"{col}_status")
+                value = getattr(r, col)
                 if not raw:
-                    raise RateCatalogueError(f"record {r.sr} missing {col}")
-                Decimal(raw)  # raises InvalidOperation on non-numeric
-            if not r.source_file:
+                    raise RateCatalogueError(f"record {r.sr} missing {col} raw")
+                if status not in RATE_STATUSES:
+                    raise RateCatalogueError(
+                        f"record {r.sr} invalid {col} status: {status!r}")
+                if status == "numeric":
+                    try:
+                        Decimal(value)
+                    except (InvalidOperation, TypeError):
+                        raise RateCatalogueError(
+                            f"record {r.sr} missing numeric {col}") from None
+                elif value is not None:
+                    raise RateCatalogueError(
+                        f"record {r.sr} non-numeric {col} must not carry a "
+                        "computed rate")
+            if not r.source_file or not r.source_rows:
                 raise RateCatalogueError(f"record {r.sr} missing provenance")
 
     def __len__(self) -> int:
@@ -97,20 +135,20 @@ class CGHSRateCatalogue:
         return iter(self._records)
 
     @property
-    def base_rate_column(self):
-        """Not selected yet — must be confirmed by the user (Phase 1 rule)."""
-        return None
-
-    @property
     def status(self) -> dict:
+        counts = {col: sum(1 for r in self._records if getattr(r, col) is not None)
+                  for col in RATE_COLUMNS}
         return {
             "scheme": "cghs",
             "status": "imported",
             "count": len(self._records),
             "columns": list(RATE_COLUMNS),
-            "base_rate_column": self.base_rate_column,
-            "ward_multiplier_applied": False,
+            "ward_column_map": dict(WARD_TO_COLUMN),
+            "rate_source": "direct_master_ward_rates",
             "source_file": self.source_file,
+            "source_files": dict(self.source_files),
+            "imported_at": self.imported_at,
+            "numeric_rate_counts": counts,
         }
 
     def get(self, code: str) -> RateCatalogueRecord:
@@ -126,7 +164,7 @@ class RailwayRateRecord:
     Structure is whatever the user's own Railway rate list contains:
     ``rates`` keeps the ORIGINAL column headers and ORIGINAL cell strings
     — nothing is renamed, renamed columns are never invented, and no
-    base-rate column is ever selected (``base_rate_column`` stays None
+    a base-rate column is never selected (the selected ward column is used directly
     until the actual structure is inspected and confirmed).
     """
 
@@ -176,7 +214,7 @@ class RailwayRateCatalogue:
     Phase 7 adds a controlled CSV import path: records carry the user's
     own columns verbatim, every import appends to an audit history, and
     importing CGHS data here remains forbidden at every entry point.
-    Production calculations stay disabled: ``base_rate_column`` is
+    Production calculations stay disabled: no ward rate column is
     always None until the actual base-rate structure is confirmed.
     """
 
@@ -235,8 +273,6 @@ class RailwayRateCatalogue:
                             else None),
             "record_count": len(self._records),
             "columns": list(self.columns),
-            "base_rate_column": None,          # never auto-selected
-            "ward_multiplier_applied": False,  # multipliers are computed
             "history": list(self.history),     # at calculation time only
             "records": [r.to_dict() for r in self._records],
         }
@@ -295,11 +331,6 @@ class RailwayRateCatalogue:
         return iter(self._records)
 
     @property
-    def base_rate_column(self):
-        """Not confirmed — must be inspected from the real Railway list."""
-        return None
-
-    @property
     def status(self) -> dict:
         pending = not self._records
         return {
@@ -307,8 +338,6 @@ class RailwayRateCatalogue:
             "status": "pending_catalogue" if pending else "imported",
             "count": len(self._records),
             "columns": list(self.columns),
-            "base_rate_column": None,
-            "ward_multiplier_applied": False,
             "source_file": self.source_file,
             "history_count": len(self.history),
             "note": (
