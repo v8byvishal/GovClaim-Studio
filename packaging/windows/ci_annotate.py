@@ -13,7 +13,8 @@ priority = [ln for ln in lines if any(k in ln for k in keys)][-25:]
 emit = (priority if priority else tail)[-30:]
 for line in emit:
     if line.strip():
-        print("::error::" + line[:900], flush=True)
+        safe = line[:900].encode("ascii", "replace").decode("ascii")
+        print("::error::" + safe, flush=True)
 summary = os.environ.get("GITHUB_STEP_SUMMARY")
 if summary:
     with open(summary, "a", encoding="utf-8") as fh:
