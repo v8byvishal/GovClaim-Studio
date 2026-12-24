@@ -367,14 +367,21 @@ class Handler(BaseHTTPRequestHandler):
         if remaining <= 0:
             return
         remaining = min(remaining, limit)
-        while remaining > 0:
-            try:
+        previous_timeout = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(2.0)
+            while remaining > 0:
                 chunk = self.rfile.read(min(remaining, 65536))
-            except (OSError, TimeoutError):
-                return
-            if not chunk:
-                return
-            remaining -= len(chunk)
+                if not chunk:
+                    return
+                remaining -= len(chunk)
+        except (OSError, TimeoutError):
+            return
+        finally:
+            try:
+                self.connection.settimeout(previous_timeout)
+            except OSError:
+                pass
 
     def _authorize(self, method: str, route: str) -> dict | None:
         """Enforce Owner/Admin authentication and CSRF; send 401/403 on failure.
@@ -382,9 +389,9 @@ class Handler(BaseHTTPRequestHandler):
         Returns the live session dict when allowed, otherwise None (a response
         has already been sent).
         """
-        self._drain_request_body()
         auth = getattr(self.ctx, "auth", None)
         if auth is None:
+            self._drain_request_body()
             self._send_json({"error": "owner authentication unavailable",
                              "auth_required": True}, 503)
             return None
@@ -392,12 +399,14 @@ class Handler(BaseHTTPRequestHandler):
             return None  # handled directly (public entry point)
         session = auth.authenticate(self.headers.get("Cookie"))
         if session is None:
+            self._drain_request_body()
             self._send_json({"error": "owner session required",
                              "auth_required": True}, 401)
             return None
         if method in ("POST", "PUT", "PATCH", "DELETE"):
             token = self.headers.get(CSRF_HEADER)
             if not auth.verify_csrf(session, token):
+                self._drain_request_body()
                 self._send_json({"error": "CSRF token required or invalid"}, 403)
                 return None
         return session
