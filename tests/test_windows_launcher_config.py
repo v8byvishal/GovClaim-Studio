@@ -66,7 +66,7 @@ def test_entry_guard_uses_resource_root_without_weakening_checks():
 def test_launcher_source_compiles_and_implements_safe_lifecycle():
     src = _read(WIN / "launcher.py")
     compile(src, str(WIN / "launcher.py"), "exec")
-    for token in ("CreateMutexW", "ERROR_ALREADY_EXISTS", "CREATE_NO_WINDOW",
+    for token in ('WinDLL("kernel32"', "CreateMutexW", "ERROR_ALREADY_EXISTS", "CREATE_NO_WINDOW",
                   '"GovClaimStudio.exe"', "/api/health", "READY_TIMEOUT",
                   "webbrowser.open", "Exit GovClaim Studio", "MB_YESNO",
                   "logs", "launcher.log", "backend.log", "taskkill",

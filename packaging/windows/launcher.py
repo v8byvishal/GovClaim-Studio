@@ -58,6 +58,7 @@ _hwnd = None
 _shutting_down = False
 _log_dir: Path | None = None
 _user32 = None
+_kernel32 = None
 
 
 def _data_dir() -> Path:
@@ -131,11 +132,12 @@ def _acquire_single_instance() -> bool:
     if os.name != "nt":
         return True
     try:
-        _mutex_handle = _user32.CreateMutexW(None, False, MUTEX_NAME)
+        _mutex_handle = _kernel32.CreateMutexW(None, False, MUTEX_NAME)
         if _mutex_handle and ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
             return False
     except Exception as exc:
-        log(f"single-instance mutex check unavailable: {exc}")
+        log(f"single-instance mutex check failed: {exc}")
+        raise
     return True
 
 
@@ -143,8 +145,8 @@ def _release_single_instance() -> None:
     global _mutex_handle
     if _mutex_handle and os.name == "nt":
         try:
-            _user32.ReleaseMutex(_mutex_handle)
-            _user32.CloseHandle(_mutex_handle)
+            _kernel32.ReleaseMutex(_mutex_handle)
+            _kernel32.CloseHandle(_mutex_handle)
         except Exception:
             pass
         _mutex_handle = None
@@ -270,10 +272,6 @@ def _window(message: str) -> None:
             ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR),
         ]
 
-    user32.CreateMutexW.restype = wintypes.HANDLE
-    user32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
-    user32.ReleaseMutex.argtypes = [wintypes.HANDLE]
-    user32.CloseHandle.argtypes = [wintypes.HANDLE]
     user32.GetModuleHandleW.restype = wintypes.HMODULE
     user32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
     user32.RegisterClassW.restype = wintypes.ATOM
@@ -390,16 +388,17 @@ def _window(message: str) -> None:
 
 
 def main() -> int:
-    global _user32, _proc
+    global _user32, _kernel32, _proc
     started = False
     log("launcher starting")
     if os.name == "nt":
         from ctypes import wintypes
+        _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        _kernel32.CreateMutexW.restype = wintypes.HANDLE
+        _kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        _kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+        _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         _user32 = ctypes.WinDLL("user32", use_last_error=True)
-        _user32.CreateMutexW.restype = wintypes.HANDLE
-        _user32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
-        _user32.ReleaseMutex.argtypes = [wintypes.HANDLE]
-        _user32.CloseHandle.argtypes = [wintypes.HANDLE]
         _user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR,
                                         wintypes.LPCWSTR, wintypes.UINT]
         _user32.MessageBoxW.restype = ctypes.c_int
