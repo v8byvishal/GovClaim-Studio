@@ -40,6 +40,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Checkout integrity diagnostics
+        run: |
+          for /f "delims=" %%L in ('git check-attr text -- data/catalogue/cghs_rates.json') do echo ::notice::%%L
+          python -c "import hashlib,pathlib; [print('::notice::'+p+' '+hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()) for p in ('app.py','index.html','data/catalogue/cghs_rates.json','reference/original_legacy_app.zip')]"
+
       - name: Set up Python 3.13 x64
         uses: actions/setup-python@v5
         with:
