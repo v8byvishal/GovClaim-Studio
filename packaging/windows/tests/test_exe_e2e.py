@@ -183,6 +183,21 @@ def _start() -> subprocess.Popen:
     return _proc
 
 
+def _wait_launcher_log(marker: str, timeout: int = 20) -> str:
+    """Wait until the launcher writes a required lifecycle log line."""
+    deadline = time.time() + timeout
+    text = ""
+    while time.time() < deadline:
+        path = LOG_DIR / "launcher.log"
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if marker in text:
+                return text
+        time.sleep(0.2)
+    raise AssertionError(f"launcher.log did not report {marker!r} within "
+                         f"{timeout}s; log:\n{text[-2000:]}")
+
+
 def _wait_launcher_exit(timeout: int = 30) -> None:
     if _proc is None:
         return
@@ -359,10 +374,8 @@ def test_portable_exe_end_to_end():
         # ---- 1 + 3. one-click launcher: backend ready, browser requested -
         _start()
         _wait_listening()
-        launcher_log = (LOG_DIR / "launcher.log").read_text(
-            encoding="utf-8", errors="replace")
-        assert "backend ready" in launcher_log, launcher_log[-1200:]
-        assert "default browser open requested" in launcher_log, launcher_log[-1200:]
+        launcher_log = _wait_launcher_log("backend ready")
+        _wait_launcher_log("default browser open requested")
         assert "Exit GovClaim Studio" in _read_launcher_source()
         assert (LOG_DIR / "backend.log").is_file()
         assert (LOG_DIR / "server.log").is_file()
