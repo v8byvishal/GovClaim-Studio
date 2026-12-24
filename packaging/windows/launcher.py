@@ -287,6 +287,12 @@ def _window(message: str) -> None:
                                    wintypes.UINT, wintypes.UINT]
     user32.DefWindowProcW.restype = wintypes.LRESULT
     user32.MessageBoxW.restype = ctypes.c_int
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
+                                    wintypes.WPARAM, wintypes.LPARAM]
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+    user32.PostQuitMessage.argtypes = [ctypes.c_int]
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 
     def wndproc(hwnd, umsg, wparam, lparam):
         if umsg == WM_COMMAND and (wparam & 0xFFFF) == BUTTON_EXIT:
@@ -297,6 +303,7 @@ def _window(message: str) -> None:
                 user32.DestroyWindow(hwnd)
             return 0
         if umsg == WM_APP_SILENT_EXIT:
+            log("silent exit requested by backend watcher")
             _stop_backend(_proc)
             user32.DestroyWindow(hwnd)
             return 0
@@ -370,6 +377,7 @@ def _window(message: str) -> None:
                 # stopping the backend — treat that as an intentional stop,
                 # not a crash (no error dialog).
                 intentional = not (_data_dir() / PID_NAME).is_file()
+                log(f"backend exited (code {_proc.returncode}); intentional={intentional}")
                 if hwnd:
                     user32.PostMessageW(
                         hwnd,
